@@ -9,15 +9,25 @@
 
 ## 1. Phase Overview
 
-Phases 1–4 built and validated the lab's telemetry foundation — Elastic SIEM, Suricata IDS, Wazuh XDR, and a working reference for Windows/Linux/network log fundamentals. Phase 5 used that foundation to simulate a SOC alert queue: a scripted PowerShell loop generated high-volume, safe endpoint activity on the Windows 10 victim, and the resulting events were triaged in Kibana Discover using the same "verify before concluding" discipline established in Phase 4.
+Phases 1–4 built and validated the lab's telemetry foundation: Elastic SIEM,
+Suricata IDS, Wazuh XDR, and a working reference for Windows, Linux, and
+network log fundamentals. This phase put that foundation to work as a
+simulated SOC alert queue. A scripted PowerShell loop generated high-volume,
+safe endpoint activity on the Windows 10 victim, and the resulting events got
+triaged in Kibana Discover with the same "verify before concluding" discipline
+from Phase 4.
 
-Main workflow practiced:
+The workflow I practiced:
 
 ```text
 Event appears -> Identify source -> Review user/process/parent/destination -> Determine context -> Decide benign/suspicious/escalate -> Document clearly
 ```
 
-This phase produced two categories of result: (1) triage verdicts on expected activity, following the SOC mindset of "suspicious by technique, benign by context," and (2) a genuine, hands-on-discovered Sysmon visibility gap that went beyond what was expected going in — a stronger portfolio finding than a scripted example.
+Two kinds of results came out of it. The first was triage verdicts on expected
+activity, using the SOC mindset of "suspicious by technique, benign by
+context." The second was a genuine Sysmon visibility gap I found hands-on,
+which went beyond anything I expected going in and makes a stronger portfolio
+finding than a scripted example would.
 
 ---
 
@@ -61,21 +71,28 @@ Telemetry sources: Windows Security logs, Windows System logs, Sysmon logs, Elas
 
 ### Wazuh Server VM
 
-Powered off for the duration of Phase 5 — not needed for Elastic/Kibana-focused triage work, and kept off to conserve host resources, consistent with the Phase 4 approach.
+The Wazuh server stayed powered off for the whole phase. It wasn't needed for
+Elastic/Kibana-focused triage, and keeping it off saved host resources, the
+same approach as Phase 4.
 
 ---
 
 ## 3. Learning Objectives
 
-- Generate repeatable, safe alert/event activity in a lab
-- Review high-volume Sysmon logs in Kibana Discover
-- Search for specific commands and processes using targeted `process.name` queries rather than broad wildcards
-- Identify user context and distinguish user activity from SYSTEM/service noise
-- Read parent-process fields to determine execution lineage
-- Classify events as benign, false positive, suspicious, or escalation-worthy
-- Write SOC-style triage notes, escalation notes, and a shift handoff summary
-- Troubleshoot a real Elasticsearch/Kibana authentication issue
-- Identify and document a genuine Sysmon event-coverage gap through direct verification, not assumption
+The phase had two halves. The first was generating repeatable, safe activity in
+the lab and reviewing the high-volume Sysmon logs it produced in Kibana
+Discover: searching for specific commands and processes with targeted
+`process.name` queries instead of broad wildcards, separating real user
+activity from SYSTEM and service noise, and reading parent-process fields to
+work out execution lineage.
+
+The second was judgment and writing: classifying each event as benign, false
+positive, suspicious, or escalation-worthy, and writing SOC-style triage notes,
+escalation notes, and a shift handoff summary. Along the way, two objectives
+came from real problems rather than the plan: troubleshooting an actual
+Elasticsearch/Kibana authentication issue, and finding and documenting a
+genuine Sysmon event-coverage gap through direct verification instead of
+assumption.
 
 ---
 
@@ -83,13 +100,19 @@ Powered off for the duration of Phase 5 — not needed for Elastic/Kibana-focuse
 
 ### Suspicious by technique, benign by context
 
-Commands like `whoami`, `hostname`, `ipconfig`, `net user`, `net localgroup administrators`, `nslookup`, `curl`, and PowerShell/cmd invocations are used by both administrators and attackers. They are not automatically malicious — they matter because attackers use them for discovery, privilege checks, environment awareness, connectivity testing, and payload retrieval.
+Commands like `whoami`, `hostname`, `ipconfig`, `net user`,
+`net localgroup administrators`, `nslookup`, `curl`, and PowerShell/cmd
+invocations get used by administrators and attackers alike. None of them is
+automatically malicious. They matter because attackers lean on them for
+discovery, privilege checks, environment awareness, connectivity testing, and
+payload retrieval.
 
 ```text
 The behavior may be suspicious by technique, but the final verdict depends on context.
 ```
 
-Context includes user, host, command line, parent process, process path, destination, timing, and surrounding events.
+Context means the user, host, command line, parent process, process path,
+destination, timing, and surrounding events.
 
 ---
 
@@ -97,17 +120,24 @@ Context includes user, host, command line, parent process, process path, destina
 
 ### Problem
 
-Elasticsearch and Kibana were both confirmed `active (running)` via `systemctl status` — no service was down. The issue was a Kibana login rejection: "Username or password is incorrect."
+Nothing was actually down. `systemctl status` showed both Elasticsearch and
+Kibana `active (running)`, yet Kibana rejected the login with "Username or
+password is incorrect."
 
 ### Troubleshooting
 
-Rather than apply an unrelated fix, the actual authentication path was checked first:
+Instead of reaching for an unrelated fix, I checked the authentication path
+itself first:
 
 ```bash
 sudo grep -i "authenticat" /var/log/elasticsearch/elasticsearch.log | tail -n 20
 ```
 
-This surfaced `ApiKeyAuthenticator` warnings tied to Fleet Server's own internal API key — unrelated to the `elastic` superuser login and not the cause of the failure. Since services were healthy and the credential itself was the only unverified variable, a straightforward password reset was used rather than modifying any service configuration:
+That turned up `ApiKeyAuthenticator` warnings, but they belonged to Fleet
+Server's own internal API key, had nothing to do with the `elastic` superuser
+login, and weren't the cause. With the services healthy, the credential itself
+was the only unverified piece, so a simple password reset made more sense than
+touching any service configuration:
 
 ```bash
 sudo /usr/share/elasticsearch/bin/elasticsearch-reset-password -u elastic
@@ -115,11 +145,17 @@ sudo /usr/share/elasticsearch/bin/elasticsearch-reset-password -u elastic
 
 ### Result
 
-New `elastic` password generated and confirmed working in Kibana on the first attempt.
+The new `elastic` password worked in Kibana on the first try.
 
 ### Lesson Learned
 
-Not every login failure is a service outage, and not every red flag in the logs is the actual cause — the `ApiKeyAuthenticator` warning looked relevant but belonged to a completely different component (Fleet Server). Diagnosing the specific failure path before applying a fix (and specifically *not* reusing the Phase-4-adjacent "reset file permissions" playbook, since services were already healthy) avoided an unnecessary configuration change to a system that wasn't actually broken.
+Not every login failure is a service outage, and not every red flag in the logs
+is the cause. The `ApiKeyAuthenticator` warning looked relevant but belonged to
+a completely different component (Fleet Server). Diagnosing the specific
+failure path before fixing anything, and deliberately *not* reusing the
+"reset file permissions" fix from around Phase 4, since the services were
+already healthy, avoided an unnecessary configuration change to a system that
+wasn't actually broken.
 
 ---
 
@@ -178,7 +214,11 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 C:\SOC-Lab\Phase5\phase5-loop.ps1
 ```
 
-Ran to completion across all 10 iterations, confirmed by the `"Phase 5 loop complete."` console output. Generated process creation events, PowerShell activity, DNS lookups, command-line web requests, GUI application launches, file create/delete activity, and local account/group enumeration — 3,700+ documents ingested into `logs-*` in the run window.
+All 10 iterations ran to completion, confirmed by the `"Phase 5 loop complete."`
+console output. The loop generated process creation events, PowerShell
+activity, DNS lookups, command-line web requests, GUI application launches,
+file create/delete activity, and local account and group enumeration: 3,700+
+documents ingested into `logs-*` in the run window.
 
 ---
 
@@ -204,20 +244,28 @@ agent.name : "DESKTOP-BN86O9N" and event.code : "4624"
 agent.name : "DESKTOP-BN86O9N" and event.code : "4624" and winlog.logon.type : "Interactive" and user.name : "Nikola"
 ```
 
-**Lesson carried forward from Phase 4:** quoted phrase searches against `process.command_line` (e.g. `"net localgroup administrators"`) can silently return zero results due to field tokenization. Querying `process.name` directly is the reliable approach.
+One lesson carried over from Phase 4: quoted phrase searches against
+`process.command_line` (like `"net localgroup administrators"`) can silently
+return zero results because of field tokenization. Querying `process.name`
+directly is the reliable approach.
 
 ---
 
 ## 8. Parent Process vs Command Process
 
-Across every triaged event this phase, the pattern held:
+Every event triaged this phase followed the same pattern:
 
 ```text
 Command/process: C:\Windows\system32\whoami.exe (or net.exe, curl.exe, etc.)
 Parent process:  C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
 ```
 
-Because the entire Phase 5 loop runs inside a `.ps1` script, every generated command shares the same parent lineage — PowerShell launching each utility in turn. This made parent-process review straightforward this phase, but the underlying lesson stands: the command/process tells what ran, the parent process tells where it came from, and an unexpected parent (e.g. an Office app spawning PowerShell) is a stronger indicator than the command itself.
+The whole loop runs inside a `.ps1` script, so every command it generates has
+the same parent lineage: PowerShell launching each utility in turn. That made
+parent-process review easy this time, but the underlying lesson still holds.
+The command tells you what ran, the parent tells you where it came from, and an
+unexpected parent (like an Office app spawning PowerShell) is a stronger
+indicator than the command itself.
 
 ---
 
@@ -235,7 +283,9 @@ Because the entire Phase 5 loop runs inside a `.ps1` script, every generated com
 | **Decision** | **Benign by context / suspicious by technique** |
 | Reasoning | Expected script-driven activity under a known interactive account, not an unexplained discovery command |
 
-10 occurrences total (one per loop iteration), identical pattern — verified one representative event in full detail rather than opening all ten individually.
+There were 10 occurrences in total, one per loop iteration, all with the same
+pattern. I verified one representative event in full detail instead of opening
+all ten.
 
 ### Example 2 — `net localgroup administrators`
 
@@ -249,7 +299,9 @@ Because the entire Phase 5 loop runs inside a `.ps1` script, every generated com
 | **Decision** | **Benign by context / suspicious by technique** |
 | Reasoning | Script-driven lab activity; in production this event would warrant a check for nearby account/group-change activity before closing |
 
-**Side note for interviews:** both `net.exe` and `net1.exe` fired for the same logical command — `net.exe` is a thin wrapper that hands execution off to `net1.exe`. This is expected Windows internals, not a duplicate-logging bug.
+Worth knowing for interviews: both `net.exe` and `net1.exe` fired for the same
+logical command. `net.exe` is a thin wrapper that hands execution off to
+`net1.exe`, so this is expected Windows internals, not a duplicate-logging bug.
 
 ### Example 3 — `curl.exe` to GitHub
 
@@ -263,20 +315,39 @@ Because the entire Phase 5 loop runs inside a `.ps1` script, every generated com
 | **Decision** | **Benign in lab / investigate if unexpected or followed by execution** |
 | Reasoning | Known destination (github.com), script-driven, no follow-on execution of a downloaded artifact observed |
 
-Same pattern confirmed for `curl.exe https://example.com`.
+`curl.exe https://example.com` showed the same pattern.
 
-### Example 4 — Sysmon DNS/Network Visibility Gap (original finding, not in original script guidance)
+### Example 4 — Sysmon DNS/Network Visibility Gap (original finding)
 
-While attempting to triage `curl.exe`'s network connections (Sysmon Event ID 3, expecting port 443 traffic), a `process.name : "curl.exe" and event.code : "3"` query returned **zero results**, verified across both a 15-minute window and a full 24-hour window. Since `curl.exe` process-creation events clearly existed in the same window, this was treated as a genuine visibility question rather than a query error, following the Phase 4 "bare query, full time range, no assumptions" method.
+This one started as a simple check. I wanted to triage `curl.exe`'s network
+connections (Sysmon Event ID 3, expecting port 443 traffic), but
+`process.name : "curl.exe" and event.code : "3"` returned **zero results**,
+across both a 15-minute window and a full 24-hour window. `curl.exe`
+process-creation events clearly existed in the same window, so I treated it as
+a real visibility question instead of a query error, using the Phase 4 "bare
+query, full time range, no assumptions" method.
 
-**Verified findings:**
+| Tool | Event 1 (Process Creation) | Event 22 (DNS Query) | Event 3 (Network Connection) |
+|---|---|---|---|
+| `curl.exe` | Yes | Yes | **Never** |
+| `nslookup.exe` | Yes | **Never** | Yes — to VirtualBox's internal NAT DNS proxy at `10.0.2.3:53` |
 
-- `curl.exe` generates **Process Creation (Event 1)** and **DNS Query (Event 22)**, but **never Network Connection (Event 3)**, in this environment.
-- `nslookup.exe` generates **Process Creation (Event 1)** and **Network Connection (Event 3)** — to VirtualBox's internal NAT DNS proxy at `10.0.2.3:53` — but **never DNS Query (Event 22)**.
+My interpretation is that Sysmon's DNS Query event (22) seems to fire only for
+processes that resolve names through the standard OS resolver API.
+`nslookup.exe` does its own resolution outside that path, so it only shows up
+as a raw network socket to port 53, not as a DNS Query event. `curl.exe` goes
+through the OS resolver (hence Event 22), but its actual outbound HTTPS
+connection isn't captured as a separate Network Connection event in this
+Sysmon configuration.
 
-**Interpretation:** Sysmon's DNS Query event (22) appears to fire only for processes resolving names through the standard OS resolver API path. `nslookup.exe` performs its own resolution outside that path, so it surfaces only as a raw network socket to port 53, not as a DNS Query event. `curl.exe` goes through the OS resolver (hence Event 22) but its actual outbound HTTPS connection isn't independently captured as a Network Connection event in this Sysmon configuration.
-
-**Practical takeaway:** visibility into "DNS activity" or "network activity" is tool-dependent in this environment, not a fixed mapping from activity type to event code. A real investigation correlating a suspicious `curl.exe` call to its destination IP would need to rely on DNS Query logs (which domain was resolved), not Network Connection logs — the reverse is true for `nslookup.exe`. This is a genuine, hands-on-confirmed detection gap worth carrying into future phases (e.g. Phase 9 Detection Engineering, Phase 18 Network Traffic Analysis).
+The practical upshot: in this environment, visibility into "DNS activity" or
+"network activity" depends on the tool, not on a fixed mapping from activity
+type to event code. A real investigation tracing a suspicious `curl.exe` call to
+its destination would have to rely on DNS Query logs (which domain got
+resolved), not Network Connection logs, and the reverse is true for
+`nslookup.exe`. It's a genuine, hands-on-confirmed detection gap worth carrying
+into later phases like Phase 9 (Detection Engineering) and Phase 18 (Network
+Traffic Analysis).
 
 ### Example 5 — Windows 4624 Logons
 
@@ -288,22 +359,27 @@ While attempting to triage `curl.exe`'s network connections (Sysmon Event ID 3, 
 | **Decision** | **Benign / close as expected baseline** |
 | Reasoning | Consistent with the Phase 4 finding that this environment's real interactive logon presents via `svchost.exe` rather than a typical `winlogon.exe`-driven session; no anomalous logon type or unexpected account observed |
 
-**Lesson:** Kibana silently widens the time range when a narrow window returns zero results (the "Search entire time range" prompt) — always confirm the actual displayed range in the date picker before drawing conclusions from a hit count, rather than assuming the original window still applies.
+Kibana caught me out here: when a narrow window returns zero results, it
+silently widens the time range (the "Search entire time range" prompt). Always
+check the range actually shown in the date picker before drawing conclusions
+from a hit count, instead of assuming the original window still applies.
 
 ---
 
 ## 10. False Positive / Benign Activity List
 
-1. PowerShell `whoami` — benign by context, suspicious by technique
-2. `net user` — benign, automated inventory/script activity
-3. `net localgroup administrators` — benign by context, suspicious by technique
-4. `curl.exe https://github.com` — benign, known destination
-5. `curl.exe https://example.com` — benign, known destination
-6. `nslookup google.com` / `github.com` / `microsoft.com` — benign, expected DNS lookups
-7. `notepad.exe` / `calc.exe` process creation — benign, script-triggered GUI launches
-8. `net.exe` / `net1.exe` dual firing — benign, expected Windows internals (wrapper behavior)
-9. Windows 4624 Service logons (`SYSTEM`) — benign, background service activity
-10. Windows 4624 Interactive logons (`Nikola` via `svchost.exe`) — benign, legitimate session starts
+| # | Activity | Verdict |
+|---|---|---|
+| 1 | PowerShell `whoami` | Benign by context, suspicious by technique |
+| 2 | `net user` | Benign, automated inventory/script activity |
+| 3 | `net localgroup administrators` | Benign by context, suspicious by technique |
+| 4 | `curl.exe https://github.com` | Benign, known destination |
+| 5 | `curl.exe https://example.com` | Benign, known destination |
+| 6 | `nslookup google.com` / `github.com` / `microsoft.com` | Benign, expected DNS lookups |
+| 7 | `notepad.exe` / `calc.exe` process creation | Benign, script-triggered GUI launches |
+| 8 | `net.exe` / `net1.exe` dual firing | Benign, expected Windows internals (wrapper behavior) |
+| 9 | Windows 4624 Service logons (`SYSTEM`) | Benign, background service activity |
+| 10 | Windows 4624 Interactive logons (`Nikola` via `svchost.exe`) | Benign, legitimate session starts |
 
 ---
 
@@ -311,23 +387,36 @@ While attempting to triage `curl.exe`'s network connections (Sysmon Event ID 3, 
 
 ### Note 1 — PowerShell User Discovery
 
-`whoami` executed under PowerShell on `DESKTOP-BN86O9N` by `Nikola`. Could indicate post-compromise discovery if the account, timing, or parent process were unexpected. **Decision: benign in lab / investigate in production if unexpected.**
+`whoami` ran under PowerShell on `DESKTOP-BN86O9N` as `Nikola`. It could point
+to post-compromise discovery if the account, timing, or parent process were
+unexpected. **Decision: benign in lab / investigate in production if
+unexpected.**
 
 ### Note 2 — Local Administrator Group Enumeration
 
-`net localgroup administrators` reveals accounts with local admin rights — a common attacker privilege-discovery step. **Decision: benign by context / suspicious by technique.**
+`net localgroup administrators` reveals which accounts have local admin rights,
+a common attacker privilege-discovery step. **Decision: benign by context /
+suspicious by technique.**
 
 ### Note 3 — Command-Line Web Request
 
-`curl.exe` to GitHub — command-line web tools can retrieve payloads or scripts. **Decision: benign in lab / investigate if unexpected or followed by execution of a downloaded file.**
+`curl.exe` to GitHub. Command-line web tools can retrieve payloads or scripts.
+**Decision: benign in lab / investigate if unexpected or followed by execution
+of a downloaded file.**
 
 ### Note 4 — Sysmon Visibility Gap (curl/nslookup DNS asymmetry)
 
-Not an incident, but an escalation-relevant detection gap: neither `curl.exe`'s network connections nor `nslookup.exe`'s DNS query activity are fully captured by a single Sysmon event type. **Decision: document as a known monitoring gap; do not assume network-connection or DNS-query logs alone are complete for either tool.**
+Not an incident, but a detection gap that matters for escalation: no single
+Sysmon event type fully captures either `curl.exe`'s network connections or
+`nslookup.exe`'s DNS query activity. **Decision: document as a known monitoring
+gap; do not assume network-connection or DNS-query logs alone are complete for
+either tool.**
 
 ### Note 5 — Successful Service/Interactive Logons (4624)
 
-Service logons (type 5, `SYSTEM`) and the recurring `svchost.exe`/`Nikola` interactive-logon pattern are both consistent, expected baselines. **Decision: benign/tune unless an unexpected account or logon type appears.**
+Service logons (type 5, `SYSTEM`) and the recurring `svchost.exe`/`Nikola`
+interactive-logon pattern are both consistent, expected baselines.
+**Decision: benign/tune unless an unexpected account or logon type appears.**
 
 ---
 
@@ -343,17 +432,33 @@ Elastic/Kibana SIEM (`192.168.56.112`) with Windows 10 victim endpoint `DESKTOP-
 
 ### Shift Summary
 
-A scripted Phase 5 activity loop was executed on the Windows 10 victim to generate high-volume endpoint telemetry for SOC triage practice: process creation, PowerShell execution, DNS lookups, command-line web requests, local account/group enumeration, file create/delete activity, and GUI process launches.
+The scripted Phase 5 activity loop ran on the Windows 10 victim to generate
+high-volume endpoint telemetry for triage practice: process creation,
+PowerShell execution, DNS lookups, command-line web requests, local account and
+group enumeration, file create/delete activity, and GUI process launches.
 
-Kibana login initially failed with an authentication error despite both Elasticsearch and Kibana running healthy — resolved via the built-in `elasticsearch-reset-password` tool rather than a service-level fix, since no service was actually down.
+The Kibana login failed at first with an authentication error, even though
+Elasticsearch and Kibana were both running healthy. Since no service was
+actually down, the built-in `elasticsearch-reset-password` tool fixed it instead
+of a service-level change.
 
-Events reviewed and triaged: PowerShell `whoami`, `net localgroup administrators` / `net user` (with `net.exe`→`net1.exe` handoff behavior noted), `curl.exe` web requests, `nslookup` DNS activity, and Windows 4624 logons (service and interactive).
+Events reviewed and triaged: PowerShell `whoami`,
+`net localgroup administrators` / `net user` (with the `net.exe`→`net1.exe`
+handoff noted), `curl.exe` web requests, `nslookup` DNS activity, and Windows
+4624 logons (service and interactive).
 
 ### Findings
 
-No malicious activity identified. All reviewed events were script-generated or normal Windows background/service activity, correctly classified using suspicious-by-technique/benign-by-context reasoning.
+No malicious activity was found. Every event reviewed was script-generated or
+normal Windows background or service activity, and was classified with
+suspicious-by-technique/benign-by-context reasoning.
 
-**Notable non-incident finding:** a real Sysmon visibility gap was identified and verified — `curl.exe` and `nslookup.exe` each surface through only one of {Process Creation, DNS Query, Network Connection} for their DNS/network activity, and the two tools' visible event types don't overlap. This should inform detection logic in later phases (Phase 9 onward): don't assume one event type provides complete network/DNS visibility across all tools.
+**Notable non-incident finding:** a real Sysmon visibility gap was found and
+verified. Beyond Process Creation, `curl.exe` and `nslookup.exe` each surface
+their DNS/network activity through only one of {DNS Query, Network Connection},
+and the two tools' visible event types don't overlap. That should shape
+detection logic from Phase 9 onward: don't assume one event type gives complete
+network or DNS visibility across all tools.
 
 ### Escalation Status
 
@@ -363,50 +468,85 @@ No events required escalation in the lab environment.
 
 ### Recommended Follow-Up
 
-- Convert the strongest triage examples into formal SOC tickets in Phase 6
-- Carry the curl/nslookup visibility-gap finding into Phase 9 (Detection Engineering) and Phase 18 (Network Traffic Analysis) as a known monitoring limitation
-- Continue practicing targeted `process.name` queries over broad wildcard/phrase searches
-- Continue verifying time-range assumptions before drawing conclusions from result counts
+The strongest triage examples should become formal SOC tickets in Phase 6. The
+curl/nslookup visibility gap should carry into Phase 9 (Detection Engineering)
+and Phase 18 (Network Traffic Analysis) as a known monitoring limitation. And
+two habits need to stick: targeted `process.name` queries instead of broad
+wildcard or phrase searches, and checking time-range assumptions before drawing
+conclusions from result counts.
 
 ---
 
 ## 13. Lessons Learned
 
-1. A running service is not the same as a working login — authentication failures need their own diagnostic path, not the nearest-looking prior fix.
-2. Field tokenization can silently break phrase-based command-line searches; targeted `process.name` queries are more reliable (reconfirmed from Phase 4).
-3. Event-type coverage is tool-specific, not activity-specific — two tools generating conceptually similar traffic (DNS resolution) can produce completely non-overlapping Sysmon event types.
-4. Kibana silently widens time ranges on empty results; always check the actual displayed range before concluding "no data."
-5. Parent-process context did the most analytical work this phase, since nearly every event shared the same script-driven PowerShell lineage — the account and command mattered more than the process name alone.
-6. A verified, unexpected finding (the DNS/network visibility gap) is more valuable for a portfolio than confirming an expected one — worth actively investigating discrepancies rather than smoothing over them.
+A running service isn't the same as a working login. Authentication failures
+need their own diagnostic path, not whatever earlier fix looks closest.
+
+Searching needs care in two ways. Field tokenization can silently break
+phrase-based command-line searches, so targeted `process.name` queries are more
+reliable (reconfirmed from Phase 4). And Kibana silently widens the time range
+on empty results, so the range actually displayed has to be checked before
+concluding there's "no data."
+
+Event-type coverage depends on the tool, not the activity. Two tools doing
+conceptually the same thing (DNS resolution) can produce completely
+non-overlapping Sysmon event types.
+
+Parent-process context did the most analytical work this phase. Since nearly
+every event shared the same script-driven PowerShell lineage, the account and
+command mattered more than the process name alone.
+
+Finally, a verified, unexpected finding like the DNS/network visibility gap is
+worth more in a portfolio than confirming an expected one. Discrepancies are
+worth chasing down instead of smoothing over.
 
 ---
 
 ## 14. Interview Translation
 
-In Phase 5, I practiced SOC Analyst first-look triage using my Elastic/Kibana SIEM and Windows 10 victim endpoint. I generated high-volume, safe endpoint activity with a PowerShell loop and reviewed the resulting Sysmon and Windows events in Kibana Discover, building queries from broad to targeted and verifying field names and event codes against raw documents rather than assuming them.
-
-I triaged PowerShell discovery commands, local administrator group enumeration, command-line web requests, DNS lookups, and Windows logon events, classifying each using a suspicious-by-technique/benign-by-context framework. Along the way, I identified and verified a real detection gap: two different command-line tools generating DNS/network activity (`curl.exe` and `nslookup.exe`) surface through entirely different, non-overlapping Sysmon event types, meaning a single event-type filter would miss one or the other in a real investigation.
-
-I also resolved a Kibana authentication failure by isolating whether the root cause was a service outage or a credential problem, checking Elasticsearch's own logs before applying a fix, and resetting the account password through Elasticsearch's built-in tooling rather than modifying working service configuration.
-
-This phase reinforced the real SOC workflow of reviewing alerts, verifying assumptions against live data, documenting both expected and unexpected findings clearly, and producing a shift handoff a following analyst could act on.
+> In Phase 5, I practiced SOC Analyst first-look triage with my Elastic/Kibana
+> SIEM and Windows 10 victim endpoint. A PowerShell loop generated high-volume,
+> safe endpoint activity, and I reviewed the resulting Sysmon and Windows events
+> in Kibana Discover, working from broad queries down to targeted ones and
+> checking field names and event codes against raw documents instead of
+> assuming them.
+>
+> The triage covered PowerShell discovery commands, local administrator group
+> enumeration, command-line web requests, DNS lookups, and Windows logon events,
+> each classified as suspicious by technique or benign by context. Along the way
+> I found and verified a real detection gap: two command-line tools that both
+> generate DNS/network activity (`curl.exe` and `nslookup.exe`) show up through
+> completely different, non-overlapping Sysmon event types, so a single
+> event-type filter would miss one or the other in a real investigation.
+>
+> There was also a Kibana authentication failure to sort out. I worked out
+> whether it was a service outage or a credential problem by checking
+> Elasticsearch's own logs first, then reset the account password with
+> Elasticsearch's built-in tooling instead of changing service configuration
+> that was already working.
+>
+> The phase reinforced the real SOC workflow: review alerts, verify assumptions
+> against live data, document both expected and unexpected findings clearly,
+> and leave a shift handoff the next analyst can act on.
 
 ---
 
 ## 15. Completion Checklist
 
-- [x] Phase 5 activity loop created and executed to completion
-- [x] High-volume endpoint events generated and confirmed ingesting into `logs-*`
-- [x] Kibana authentication issue diagnosed and resolved (password reset, not a service fix)
-- [x] Sysmon process creation triage practiced (`whoami`, `net localgroup administrators`, `curl.exe`)
-- [x] `net.exe`/`net1.exe` wrapper behavior identified and documented
-- [x] Sysmon DNS/network visibility gap identified, verified across time ranges, and documented
-- [x] Windows 4624 service and interactive logons reviewed and verified across time ranges
-- [x] False positive/benign list created from verified data
-- [x] Escalation-style notes created from verified data
-- [x] Shift handoff summary created
-- [x] SOC-style decision language practiced throughout
-- [x] Website/GitHub-ready writeup created with corrected environment identity (hostname, user, IPs)
+| Item | Status |
+|---|---|
+| Phase 5 activity loop created and executed to completion | Done |
+| High-volume endpoint events generated and confirmed ingesting into `logs-*` | Done |
+| Kibana authentication issue diagnosed and resolved (password reset, not a service fix) | Done |
+| Sysmon process creation triage practiced (`whoami`, `net localgroup administrators`, `curl.exe`) | Done |
+| `net.exe`/`net1.exe` wrapper behavior identified and documented | Done |
+| Sysmon DNS/network visibility gap identified, verified across time ranges, and documented | Done |
+| Windows 4624 service and interactive logons reviewed and verified across time ranges | Done |
+| False positive/benign list created from verified data | Done |
+| Escalation-style notes created from verified data | Done |
+| Shift handoff summary created | Done |
+| SOC-style decision language practiced throughout | Done |
+| Website/GitHub-ready writeup created with environment identity confirmed live (hostname, user, IPs) | Done |
 
 ## Final Status
 
