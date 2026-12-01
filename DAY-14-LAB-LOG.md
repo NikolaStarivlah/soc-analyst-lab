@@ -149,7 +149,7 @@ enabled and running. The free tier's limits mattered more than the install:
 | Item | Value |
 |---|---|
 | Licence | Expires **Dec 29, 2026** |
-| Licensed hosts | **5 IPs** (older guides and the roadmap PDF say 16) |
+| Licensed hosts | **5 IPs** (the roadmap PDF says 16) |
 | Plugin set | **On a 30-day delay** (feed 202610302110) |
 | Policy template | 202610211409 |
 | Exports | **Not available** (CSV and PDF are blocked) |
