@@ -8,29 +8,28 @@
 
 ## Completion Summary
 
-Phase 12 focused on endpoint and EDR-style investigation using Windows Sysmon
-telemetry in Splunk, Linux host artifacts, and a separate Wazuh agent
-visibility check. I completed three controlled investigations:
+This phase was about investigating endpoints the way an EDR analyst would,
+using Windows Sysmon telemetry in Splunk, Linux host artifacts, and a separate
+check on Wazuh agent visibility. Three controlled investigations made up the
+core of it: a suspicious PowerShell process chain, scheduled-task
+persistence-style behavior, and Linux cron persistence.
 
-1. A suspicious PowerShell process chain.
-2. Scheduled-task persistence-style behavior.
-3. Linux cron persistence.
+Each case went through the same steps. Establish the host and user context,
+review the process or artifact evidence, build a timeline, write down what the
+evidence did and did not prove, pick a containment action, and verify cleanup.
+That last step included checking that the persistence had actually stopped,
+not just that the files were gone.
 
-For each case, I established the host and user context, reviewed process or
-artifact evidence, built a timeline, documented what the evidence did and did
-not prove, selected a containment action, and verified cleanup - including
-verifying that persistence actually stopped, not just that files were deleted.
+Before any scenario activity could be trusted, though, the pre-flight check
+turned up three real problems in the telemetry pipeline. Sysmon events were
+arriving in Splunk as raw XML with no extracted `EventCode`. The Phase 9
+Universal Forwarder bookmark/re-scan defect was back, causing duplicate events
+and bursty ingestion lag of up to ~15 minutes. And Splunk was throwing an
+IOWait health warning. Each one got measured, no data turned out to be lost,
+and I adapted the investigation method instead of changing forwarder
+configuration mid-phase. Section 3 has the details.
 
-Before generating any activity, a pre-flight check surfaced three real
-telemetry-pipeline problems that had to be understood first: Sysmon events
-arriving in Splunk as raw XML with no extracted `EventCode`, a recurrence of the
-Phase 9 Universal Forwarder bookmark/re-scan defect (duplicate events and
-bursty ingestion lag of up to ~15 minutes), and a Splunk IOWait health warning.
-I measured each one, confirmed no data was being lost, and adapted the
-investigation method rather than changing forwarder configuration mid-phase.
-This is documented in Section 3.
-
-The activity was generated intentionally inside the home lab. The observed
+All of the activity was generated on purpose inside the home lab. The
 techniques were security-relevant, but the evidence did not prove malware,
 credential theft, command-and-control traffic, or endpoint compromise.
 
@@ -50,8 +49,8 @@ credential theft, command-and-control traffic, or endpoint compromise.
 
 # 1. Objective
 
-The goal was to practice the endpoint-investigation workflow that follows an
-EDR or SIEM alert:
+The point was to practice the investigation workflow that follows an EDR or
+SIEM alert:
 
 ```text
 Receive suspicious endpoint activity
@@ -65,18 +64,15 @@ Receive suspicious endpoint activity
   -> Document cleanup and remaining visibility gaps
 ```
 
-Phase 12 was not designed to prove that a host had been compromised. It was
-designed to show that suspicious endpoint behavior can be investigated without
-overstating the conclusion.
+Proving a host was compromised was never the goal. The goal was showing that
+suspicious endpoint behavior can be investigated without overstating the
+conclusion.
 
 ---
 
 # 2. Lab Environment and Evidence Sources
 
-The phase guide used placeholder identities (`DESKTOP-3JKM5O9`,
-`MAJEED\Administrator`, `/home/mmajeed/`) that do not exist in this lab, the same
-situation as Phase 6. I followed the guide's structure and searches but
-reconfirmed and substituted the real values before generating any activity.
+Every value below was reconfirmed live before any activity was generated.
 
 | System | Role | Evidence used |
 |---|---|---|
@@ -85,68 +81,65 @@ reconfirmed and substituted the real values before generating any activity.
 | `wazuh-server` | Wazuh manager (`192.168.56.116`) | Agent status and agent details, verified separately after the investigations |
 | `DC01` | Domain controller | **Powered off all phase** - not needed, and kept off for host RAM |
 
-All three host-only IPs were reconfirmed live (`ip addr` / `ipconfig`); no DHCP
-drift this phase.
+All three host-only IPs checked out with `ip addr` / `ipconfig`, so no DHCP
+drift this time.
 
-Identities used:
-
-- `NIKOLA\soc.analyst1` (standard user, Medium integrity) - Investigation 1.
-- `NIKOLA\Administrator` (built-in, RID `-500`, High integrity) - Investigation 2.
-- `nikola` (UID 1000) on `splunk-soc` - Investigation 3.
+Three identities did the work: `NIKOLA\soc.analyst1` (standard user, Medium
+integrity) for Investigation 1, `NIKOLA\Administrator` (built-in, RID `-500`,
+High integrity) for Investigation 2, and `nikola` (UID 1000) on `splunk-soc`
+for Investigation 3.
 
 With DC01 off, the elevated Administrator shell logged on with cached
 credentials, so `whoami /groups` showed several domain groups as
-`Unknown SID type` (no DC available to resolve names). I identified them by RID
-instead: `-512` Domain Admins, `-519` Enterprise Admins, `-518` Schema Admins,
-`-520` Group Policy Creator Owners, `-572` Denied RODC Password Replication
-Group.
+`Unknown SID type`, since there was no DC to resolve the names. The RIDs
+identified them instead: `-512` Domain Admins, `-519` Enterprise Admins, `-518`
+Schema Admins, `-520` Group Policy Creator Owners, `-572` Denied RODC Password
+Replication Group.
 
 ## Time Reference
 
 Splunk displays **UTC**; the Windows clock is **EDT**. Splunk time = Windows
 time + 4 hours. The Sysmon `UtcTime` field is UTC as well. All times in this log
-are UTC unless marked otherwise. I left both time settings unchanged and
+are UTC unless marked otherwise. Both time settings stayed as they were, and I
 converted manually.
 
 ---
 
 # 3. Pre-Flight: Telemetry Pipeline Verification
 
-The Phase 11 carry-forward was explicit: before concluding an endpoint
-technique produced no evidence, confirm the collecting channel is both enabled
-and configured to ship the events. Every investigation in this phase depended
-on Sysmon Event ID 1, so I verified the pipeline before generating any scenario
-activity. It surfaced three separate problems.
+Phase 11 left a clear instruction: before concluding that an endpoint technique
+produced no evidence, confirm the collecting channel is both enabled and
+configured to ship the events. Every investigation here depended on Sysmon
+Event ID 1, so the pipeline got checked before any scenario activity. That
+check surfaced three separate problems.
 
 ## 3.1 `EventCode=1` Matched No Sysmon Events
 
-The first check returned only one event:
+The first check returned exactly one event:
 
 ```spl
 index=* host=DESKTOP-BN86O9N EventCode=1
 | stats count latest(_time) as latest by source
 ```
 
-The only source was `WinEventLog:System` - a System-log event that happens to
-share ID 1. That is the Phase 6 channel-vs-ID trap again. Yet Sysmon was running
-(`Get-Service Sysmon64`) and the Sysmon channel *was* arriving in Splunk:
+Its only source was `WinEventLog:System`, a System-log event that happens to
+share ID 1. That's the Phase 6 channel-vs-ID trap again. Sysmon itself was
+running (`Get-Service Sysmon64`), and the Sysmon channel *was* arriving in
+Splunk:
 
 ```spl
 index=* host=DESKTOP-BN86O9N source="*Sysmon*" earliest=-24h
 | stats count latest(_time) as latest by source
 ```
 
-Breaking Sysmon events down `by EventCode` returned "No results found" despite
-1,492 matching events, and a raw string search for a fresh `whoami.exe` found
-the event with an **empty** `EventCode` column - while the raw XML clearly
-contained `<EventID>1</EventID>`.
+Breaking those Sysmon events down `by EventCode` returned "No results found"
+despite 1,492 matching events. A raw string search for a fresh `whoami.exe`
+found the event, but with an **empty** `EventCode` column, even though the raw
+XML plainly contained `<EventID>1</EventID>`.
 
-**Root cause:** Sysmon events arrive as raw XML and this Splunk build (no
-Windows TA) does not extract `EventCode` from them. The telemetry existed; the
-field did not. This is the guide's "Normalized Sysmon Fields Were Incomplete"
-case exactly.
-
-**Fix:** search with strings first, then extract with `rex`:
+The cause: Sysmon events arrive as raw XML, and this Splunk build (no Windows
+TA) doesn't extract `EventCode` from them. The telemetry existed; the field
+didn't. The fix was to search with strings first and then extract with `rex`:
 
 ```spl
 | rex field=_raw "<EventID>(?<EventID>\d+)</EventID>"
@@ -154,12 +147,12 @@ case exactly.
 | rex field=_raw "<Data Name='Image'>(?<Image>[^<]+)"
 ```
 
-No configuration change.
+No configuration change was needed.
 
 ## 3.2 The Second `whoami` Was Missing - Ingestion Lag
 
-A fresh `whoami` run at 02:12:50 UTC still had not appeared more than five
-minutes later. I measured ingestion delay directly instead of guessing:
+A fresh `whoami` run at 02:12:50 UTC still hadn't shown up more than five
+minutes later. Rather than guess, I measured the ingestion delay directly:
 
 ```spl
 index=* host=DESKTOP-BN86O9N source="*Sysmon*" earliest=-60m
@@ -175,15 +168,15 @@ index=* host=DESKTOP-BN86O9N source="*Sysmon*" earliest=-60m
 | 02:10 | 1,173 | 364 | 573 |
 | 02:15 | 79 | 71 | 246 |
 
-Collection was running in every bucket - including the one holding the missing
-event - but lagging up to ~15 minutes after the Windows boot flood, and
-draining. The delayed `whoami` arrived with `lag_sec` 403.
+Collection was running in every bucket, including the one holding the missing
+event. It was just lagging up to ~15 minutes behind the Windows boot flood, and
+draining. The delayed `whoami` eventually arrived with `lag_sec` 403.
 
 ## 3.3 Duplicate Events - The Phase 9 Defect Recurred
 
 The same search showed the 02:06 `whoami` **three times** (lag 410 / 812 / 1232
-s) and the 02:12 `whoami` **twice** (403 / 818 s) - copies spaced ~400 seconds
-apart. The forwarder's own internal logs explained it:
+s) and the 02:12 `whoami` **twice** (403 / 818 s), with copies spaced ~400
+seconds apart. The forwarder's own internal logs explained why:
 
 ```spl
 index=_internal host=DESKTOP-BN86O9N earliest=-60m
@@ -197,37 +190,37 @@ index=_internal host=DESKTOP-BN86O9N earliest=-60m
 | 02:19:32 | WARN | same |
 | 02:26:21 | WARN | same |
 
-This is the Phase 9 signature. The VM had been off since the previous session,
+That's the Phase 9 signature. The VM had been off since the previous session,
 the Sysmon log moved past the forwarder's saved bookmark, and after the seek
-error the helper cycled roughly every 400 seconds, re-sending recent events each
-time - producing both the duplicates and the bursty lag. The 02:05:14 error also
-matched the "latest Sysmon event" seen in the very first check.
+error the helper cycled roughly every 400 seconds, re-sending recent events
+each time. That produced both the duplicates and the bursty lag. The 02:05:14
+error also lined up with the "latest Sysmon event" from the very first check.
 
-A per-source check confirmed all four channels (Application, Sysmon, Security,
+A per-source check showed all four channels (Application, Sysmon, Security,
 System) were current, so nothing was stalled, and both `whoami` events had
 eventually arrived. **Delay and duplication, but no data loss.**
 
 ## 3.4 Splunk Health Warning - IOWait
 
-The health indicator cycled red -> yellow -> green during the session. The
-detail was **Resource Usage / IOWait** on `splunk-soc` - host disk-I/O pressure,
-consistent with the host-resource limits from Phases 10 and 11. It adds lag but
-does not cause duplicates.
+The health indicator kept cycling red -> yellow -> green during the session.
+Its detail was **Resource Usage / IOWait** on `splunk-soc`, meaning host disk-I/O
+pressure, consistent with the host-resource limits from Phases 10 and 11. It
+adds lag but doesn't cause duplicates.
 
 ## 3.5 Decision - Adapt the Method, Not the Config
 
-Phase 9's full fix included clearing checkpoint files. I did not apply it
-mid-phase because the evidence was arriving intact and Phase 9 had already
-established a permanent safeguard for duplicates. Instead I used two operating
-rules for the whole phase:
+Phase 9's full fix included clearing checkpoint files. I chose not to apply it
+mid-phase: the evidence was arriving intact, and Phase 9 had already built a
+permanent safeguard against duplicates. Two operating rules covered the whole
+phase instead:
 
 1. Every investigation search extracts `EventRecordID` with `rex` and runs
    `dedup EventRecordID`.
 2. After generating activity, wait ~7 minutes (one helper cycle) before
    concluding anything is missing.
 
-I validated the safeguard before relying on it: 5 raw `whoami` rows collapsed to
-exactly 2 unique events (`EventRecordID` 47862 and 48699).
+The safeguard got tested before I relied on it: 5 raw `whoami` rows collapsed
+to exactly 2 unique events (`EventRecordID` 47862 and 48699).
 
 ---
 
@@ -235,28 +228,27 @@ exactly 2 unique events (`EventRecordID` 47862 and 48699).
 
 ## Scenario
 
-From the existing `soc.analyst1` PowerShell window, I opened `cmd.exe` and ran a
-harmless PowerShell command using security-relevant options:
+From the existing `soc.analyst1` PowerShell window, I opened `cmd.exe` and ran
+a harmless PowerShell command with security-relevant options:
 
 ```cmd
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Set-Content -Path C:\Users\Public\phase12_inv1.txt -Value 'Phase 12 Investigation 1 - benign lab marker'; Start-Process notepad.exe"
 ```
 
-The command created the marker file `phase12_inv1.txt` and launched
-`notepad.exe` as controlled follow-on execution. Host-side `type` confirmed the
-marker content.
+It created the marker file `phase12_inv1.txt` and launched `notepad.exe` as
+controlled follow-on execution. A host-side `type` confirmed the marker
+content.
 
 ## Why the Behavior Matters
 
-`-ExecutionPolicy Bypass` and `-NoProfile` are used by administrators and
-legitimate automation, but they also appear frequently in malicious PowerShell
-execution. The flags are suspicious by technique, not proof of malware.
+`-ExecutionPolicy Bypass` and `-NoProfile` show up in admin work and legitimate
+automation, but they also show up a lot in malicious PowerShell. The flags are
+suspicious by technique, not proof of malware.
 
 ## Splunk Search
 
-The guide's raw-XML `rex` search, adapted for this lab: the real host, an
-`EventID` filter extracted from XML instead of `EventCode=1`, and the dedup
-safeguard.
+The search uses raw-XML `rex` extraction, filters on the `EventID` pulled from
+the XML instead of `EventCode=1`, and includes the dedup safeguard:
 
 ```spl
 index=* host=DESKTOP-BN86O9N source="*Sysmon*" earliest="10/07/2026:02:32:00" latest="10/07/2026:02:35:00"
@@ -283,22 +275,22 @@ index=* host=DESKTOP-BN86O9N source="*Sysmon*" earliest="10/07/2026:02:32:00" la
 | 02:33:16.963 | NIKOLA\soc.analyst1 | cmd.exe (2016) | powershell.exe (2100) | `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Set-Content ... phase12_inv1.txt ...; Start-Process notepad.exe"` |
 | 02:33:17.329 | NIKOLA\soc.analyst1 | powershell.exe (2100) | notepad.exe (4440) | `"C:\Windows\system32\notepad.exe"` |
 
-Each `ProcessId` matches the next row's `ParentProcessId`. PID 1028 was
-confirmed as the interactive PowerShell window, not assumed: the pre-flight
+Each `ProcessId` matches the next row's `ParentProcessId`. PID 1028 being the
+interactive PowerShell window was confirmed, not assumed: the pre-flight
 `whoami` events had the same parent PID.
 
 ### Noise in the Same Search
 
-The search also returned six `splunk-powershell.exe` executions, roughly once a
-minute, as `NT SERVICE\SplunkForwarder` with parent `splunkd.exe`. That is the
+Six `splunk-powershell.exe` executions also came back, roughly once a minute,
+running as `NT SERVICE\SplunkForwarder` with parent `splunkd.exe`. That's the
 forwarder's own PowerShell helper, matched only because "powershell.exe" is a
-substring of its name. It is benign by context: expected parent, expected
-service account, fixed install path, regular schedule.
+substring of its name. Benign by context: expected parent, expected service
+account, fixed install path, regular schedule.
 
 ## Follow-On Activity Check
 
-To answer the guide's questions about file, network, persistence, and registry
-activity, I pulled **every** Sysmon event type from the three scenario
+Did the chain touch files, the network, the registry, or set up persistence?
+To find out, I pulled **every** Sysmon event type from the three scenario
 processes:
 
 ```spl
@@ -315,49 +307,44 @@ index=* host=DESKTOP-BN86O9N source="*Sysmon*" earliest="10/07/2026:02:32:00" la
 | table _time EventID ProcessId TargetFilename TargetObject DestinationIp QueryName
 ```
 
-Result: the three Event ID 1 rows plus one Event ID 11:
+Besides the three Event ID 1 rows, there was one Event ID 11:
 
 | Time (UTC) | Event | Process | Target |
 |---|---|---|---|
 | 02:33:17.139 | 11 FileCreate | powershell.exe (2100) | `C:\Users\soc.analyst1\AppData\Local\Temp\__PSScriptPolicyTest_novkxz20.zri.ps1` |
 
-The `__PSScriptPolicyTest_*.ps1` file is normal PowerShell startup behavior:
+That `__PSScriptPolicyTest_*.ps1` file is normal PowerShell startup behavior.
 PowerShell writes a randomly named `.ps1` to the user's Temp folder to test
-whether AppLocker/WDAC script policy applies, then deletes it. Sysmon logged it
-because the SwiftOnSecurity config watches `.ps1` creation. In isolation it
-looks alarming - a random `.ps1` in Temp right after `-ExecutionPolicy Bypass` -
-but the name pattern, the timing (0.18 s after launch, before Notepad), and the
+whether AppLocker/WDAC script policy applies, then deletes it, and Sysmon logged
+it because the SwiftOnSecurity config watches `.ps1` creation. On its own it
+looks alarming: a random `.ps1` in Temp right after `-ExecutionPolicy Bypass`.
+But the name pattern, the timing (0.18 s after launch, before Notepad), and the
 creating process all match that known artifact.
 
-The `phase12_inv1.txt` marker produced **no** Event ID 11: the config does not
-log ordinary `.txt` creation in `C:\Users\Public`. That is a documented
-visibility gap; the file was proven by host-side evidence instead.
+The `phase12_inv1.txt` marker produced **no** Event ID 11, because the config
+doesn't log ordinary `.txt` creation in `C:\Users\Public`. That's a documented
+visibility gap, and the file was proven with host-side evidence instead.
 
-No Event ID 3 (network), 13 (registry), or 22 (DNS) came from any of the three
-processes.
+None of the three processes generated an Event ID 3 (network), 13 (registry),
+or 22 (DNS).
 
 ## SOC Assessment
 
-The evidence proved that suspicious-style PowerShell execution occurred: a
-standard user, at Medium integrity, launched PowerShell with flags that bypass
-script restrictions and skip profile loading, from a command shell, and
-PowerShell launched a further process.
+The evidence proved suspicious-style PowerShell execution happened. A standard
+user at Medium integrity launched PowerShell from a command shell, with flags
+that bypass script restrictions and skip profile loading, and that PowerShell
+started a further process.
 
-The evidence did **not** prove:
-
-- Malware execution.
-- Credential theft.
-- Command-and-control communication.
-- Privilege escalation (Medium integrity throughout).
-- Persistence.
-- Unauthorized access.
-- Endpoint compromise.
+What it did **not** prove is just as important: no malware execution, no
+credential theft, no command-and-control communication, no privilege
+escalation (Medium integrity throughout), no persistence, no unauthorized
+access, and no endpoint compromise.
 
 **Verdict:** Suspicious by technique, benign by controlled lab context.
 
 ## Containment Decision and Cleanup
 
-**Lab decision:** Do not isolate the host. Close as a benign simulation.
+**Lab decision:** Don't isolate the host. Close as a benign simulation.
 
 ```powershell
 Remove-Item C:\Users\Public\phase12_inv1.txt
@@ -381,9 +368,9 @@ Get-Process notepad -ErrorAction SilentlyContinue # nothing returned
 
 ## Actor Verification First
 
-Creating an `ONLOGON` task requires elevation, and Phase 11 Issue #4 showed that
-the wrong actor changes the finding. Before creating anything, I opened an
-elevated PowerShell as `NIKOLA\Administrator` and verified the context:
+Creating an `ONLOGON` task needs elevation, and Phase 11 Issue #4 showed that
+the wrong actor changes the finding. So before creating anything, the elevated
+PowerShell running as `NIKOLA\Administrator` had its context checked:
 
 ```powershell
 whoami                                # nikola\administrator
@@ -410,12 +397,12 @@ Key `/Query` fields:
 | Last Run Time | `1999-11-30 12:00:00 AM` (placeholder) |
 | Last Result | `267011` = `0x41303` `SCHED_S_TASK_HAS_NOT_RUN` |
 
-The last two fields prove the task was **registered but never executed**.
+Those last two fields prove the task was **registered but never executed**.
 
 ## Splunk Search
 
-I removed the guide's `EventCode=1` filter deliberately so a single search would
-also catch any file or registry artifacts containing the task name:
+This search deliberately leaves out an `EventCode=1` filter, so the same query
+would also catch any file or registry artifacts carrying the task name:
 
 ```spl
 index=* host=DESKTOP-BN86O9N source="*Sysmon*" earliest="10/07/2026:02:48:00" latest="10/07/2026:03:02:00"
@@ -449,38 +436,34 @@ Every `schtasks.exe` process shares parent PID 8104, the elevated PowerShell.
 
 ## Key Finding - The Artifact Belongs to the Service
 
-The task's XML definition on disk was written by **`svchost.exe` running as
-SYSTEM** (the Task Scheduler service), not by `schtasks.exe` or the
-Administrator. `schtasks.exe` only asks the service, over RPC, to register the
-task. A hunt that looks for task creation by the creating user or process would
-miss the artifact entirely. The link between the two is **time and task name** -
-17 ms apart and sharing `Phase12\UpdaterCheck`.
+Here's the part worth remembering. The task's XML definition on disk was
+written by **`svchost.exe` running as SYSTEM** (the Task Scheduler service),
+not by `schtasks.exe` and not by the Administrator. `schtasks.exe` only asks the
+service, over RPC, to register the task. A hunt that looks for task creation by
+the creating user or process would miss the artifact completely. What links the
+two is **time and task name**: 17 ms apart, both carrying
+`Phase12\UpdaterCheck`.
 
 ## Visibility Gaps
 
-- No Event ID 13 for the `TaskCache\Tree\Phase12\UpdaterCheck` registry key,
-  even though the search would have matched it - the Sysmon config does not log
-  that key.
-- No file-delete event for the task file on cleanup.
-- The COM `DeleteFolder` call used to remove the empty `\Phase12` folder runs
-  inside PowerShell and left no process event.
+Three things the telemetry didn't show. There was no Event ID 13 for the
+`TaskCache\Tree\Phase12\UpdaterCheck` registry key, even though the search
+would have matched it, because the Sysmon config doesn't log that key. Cleanup
+produced no file-delete event for the task file. And the COM `DeleteFolder`
+call used to remove the empty `\Phase12` folder runs inside PowerShell, so it
+left no process event at all.
 
 ## SOC Assessment
 
-The evidence proved that a scheduled task was created, queried, and deleted by
-the domain's built-in Administrator at High integrity, and that the Task
-Scheduler service wrote it to disk. The logon trigger, administrative context,
-and generic "UpdaterCheck" name make it persistence-like and worth
+The evidence proved that the domain's built-in Administrator created, queried,
+and deleted a scheduled task at High integrity, and that the Task Scheduler
+service wrote it to disk. The logon trigger, the administrative context, and
+the generic "UpdaterCheck" name make it persistence-like and worth
 investigating.
 
-The evidence did **not** prove:
-
-- A malicious payload (the action was `notepad.exe`).
-- That the task ever ran (`SCHED_S_TASK_HAS_NOT_RUN`).
-- Credential theft.
-- Unauthorized persistence.
-- Successful attacker access.
-- Endpoint compromise.
+It did **not** prove a malicious payload (the action was `notepad.exe`), that
+the task ever ran (`SCHED_S_TASK_HAS_NOT_RUN`), credential theft, unauthorized
+persistence, successful attacker access, or endpoint compromise.
 
 **Verdict:** Persistence-style behavior observed; benign lab simulation.
 
@@ -498,8 +481,9 @@ $s.GetFolder("\").DeleteFolder("Phase12", 0)
 Test-Path C:\Windows\System32\Tasks\Phase12               # False
 ```
 
-`schtasks /Delete` alone leaves the empty `\Phase12` folder behind, so the folder
-was removed separately. Removal was verified on the host and in Splunk.
+`schtasks /Delete` on its own leaves the empty `\Phase12` folder behind, which
+is why the folder came out separately. Removal was verified both on the host and
+in Splunk.
 
 **Production response:**
 
@@ -519,10 +503,10 @@ was removed separately. Removal was verified on the host and in Splunk.
 
 ## Host Choice
 
-The guide used an Ubuntu VM. I used `splunk-soc` (Ubuntu 24.04, user `nikola`)
-because it was already running, avoiding another VM on a host already showing
-IOWait pressure. The guide's Linux case uses host artifacts rather than a SIEM
-alert, so the host's role did not affect the investigation.
+`splunk-soc` (Ubuntu 24.04, user `nikola`) served as the Linux host. It was
+already running, and starting another VM on a host already showing IOWait
+pressure made no sense. Since this case works from host artifacts rather than
+a SIEM alert, the host's other role didn't affect the investigation.
 
 ## Scenario
 
@@ -584,48 +568,46 @@ sudo ls -la /var/spool/cron/crontabs/
 
 ## Findings Worth Recording
 
-- **Install-to-execution gap:** installed 03:08:41, first run 03:09:01. Cron
-  picks up crontab changes at the next minute boundary.
-- **`stat` Access corroborates the marker:** the script's access time matches
-  the first marker line within milliseconds - independent proof that cron read
-  the script.
-- **Group-writable script:** Ubuntu's default `umask 002` produced `0775`. In
-  production, a group-writable script executed by cron is a tampering risk:
-  anyone in that group could change what runs.
-- **Where the evidence lives:** `journalctl -u cron` shows executions but not
-  the crontab edit. The edit is logged by the `crontab` program under its own
-  identifier, found with `journalctl -t crontab`.
-- **Log gap:** the 03:09 run logged PAM session open/close but **no `CMD`
-  line**, even though the marker and the access time prove it ran. A missing log
-  line is not proof that activity did not occur.
-- **The analyst's own commands are in the timeline:** the 03:08:20 and 03:11:25
-  `LIST` entries are investigation activity, not scenario activity. Documenting
-  them prevents misattribution later.
-- **Baseline noise:** root's `debian-sa1` and `e2scrub_all` cron jobs are normal
-  system activity.
+The entry went in at 03:08:41 and first ran at 03:09:01, because cron picks up
+crontab changes at the next minute boundary. The script's `stat` access time
+matches the first marker line to within milliseconds, which is independent
+proof that cron actually read the script.
+
+The permissions deserve a note. Ubuntu's default `umask 002` gave the script
+mode `0775`, so it's group-writable. In production, a group-writable script run
+by cron is a tampering risk, since anyone in that group could change what runs.
+
+Finding the evidence took two places. `journalctl -u cron` shows executions but
+not the crontab edit; the edit is logged by the `crontab` program under its own
+identifier, which `journalctl -t crontab` finds.
+
+There's also a log gap. The 03:09 run logged a PAM session open and close but
+**no `CMD` line**, even though the marker and the access time prove it ran. A
+missing log line isn't proof that nothing happened.
+
+My own commands are in the timeline too. The 03:08:20 and 03:11:25 `LIST`
+entries are investigation activity, not scenario activity, and writing that
+down now keeps them from being misattributed later. Root's `debian-sa1` and
+`e2scrub_all` cron jobs, meanwhile, are normal system noise.
 
 ## SOC Assessment
 
 The crontab entry, the referenced script, the journal attribution, and the
-timestamped output proved that recurring execution occurred under `nikola`. A
-script launched automatically every minute from a user-writable home directory
-is persistence-like and should be investigated when unexpected.
+timestamped output together proved that recurring execution happened under
+`nikola`. A script launched automatically every minute from a user-writable
+home directory is persistence-like and should be investigated whenever it's
+unexpected.
 
-The evidence did **not** prove:
-
-- Malware.
-- Privilege escalation (user-level crontab, UID 1000).
-- Credential theft.
-- Command-and-control traffic.
-- Unauthorized access.
-- Host compromise.
+The evidence did **not** prove malware, privilege escalation (it was a
+user-level crontab, UID 1000), credential theft, command-and-control traffic,
+unauthorized access, or host compromise.
 
 **Verdict:** Linux persistence-style behavior observed; benign lab simulation.
 
 ## Containment Decision and Cleanup
 
 **Lab decision:** Remove the cron entry, script directory, and marker file, then
-verify that the persistence stopped - not just that the files are gone.
+verify that the persistence stopped, not just that the files are gone.
 
 ```bash
 crontab -r                          # baseline was empty, so this restores it exactly
@@ -638,9 +620,9 @@ sleep 70; ls -la /tmp/phase12_linux_marker.log         # No such file or directo
 journalctl -u cron --since "3 min ago" --no-pager      # only root debian-sa1
 ```
 
-The final check crossed three minute boundaries with no `nikola` cron session
-at all - a stronger check than looking for `CMD` lines, given the 03:09 gap. In
-production, I would remove only the offending line so legitimate entries stay
+That last check crossed three minute boundaries with no `nikola` cron session at
+all, which is a stronger test than looking for `CMD` lines given the 03:09 gap.
+In production I'd remove only the offending line so legitimate entries stay
 intact.
 
 **Production response:**
@@ -659,8 +641,8 @@ intact.
 
 # 7. Wazuh Verification and Visibility Limits
 
-After the investigations, I shut down `splunk-soc` and started `wazuh-server` to
-verify endpoint agent availability:
+With the investigations done, `splunk-soc` went down and `wazuh-server` came up
+to check endpoint agent availability:
 
 ```bash
 sudo /var/ossec/bin/agent_control -l
@@ -681,29 +663,27 @@ Get-Service WazuhSvc     # Running
 | Syscheck last started | 02:04:47 UTC |
 | Syscheck last ended | 03:32:20 UTC |
 
-`IP: any` reflects the enrollment default (accept from any source IP), not an
-unknown address.
+`IP: any` is the enrollment default (accept from any source IP), not an unknown
+address.
 
 The syscheck start time (02:04:47) matches the Windows boot, the first Sysmon
-data in Splunk, and the 02:05:14 forwarder seek error - three independent
+data in Splunk, and the 02:05:14 forwarder seek error: three independent
 sources agreeing on when the endpoint came up. The end time falls just after
-`wazuh-server` came online, consistent with the agent only being able to report
-completion once the manager was reachable.
+`wazuh-server` came online, which is consistent with the agent only being able
+to report completion once the manager was reachable.
 
 **The important limit:** `wazuh-server` was powered off during all three
-investigations (host RAM), and `splunk-soc` has no Wazuh agent. Wazuh was
-therefore **not an evidence source for any case**. Windows process and
-persistence evidence came from Sysmon via Splunk; Linux evidence came from host
-artifacts and the journal. A connected agent now does not mean the events were
-collected then.
+investigations (host RAM), and `splunk-soc` has no Wazuh agent. So Wazuh was
+**not an evidence source for any case**. Windows process and persistence
+evidence came from Sysmon via Splunk, and Linux evidence came from host
+artifacts and the journal. An agent that's connected now doesn't mean the
+events were collected then.
 
-This matters in a SOC because:
-
-- A connected agent does not guarantee every desired event is collected.
-- Different products normalize fields differently (raw XML in Splunk here).
-- A missing alert is not proof that activity did not occur.
-- Analysts should pivot to raw events, host artifacts, another sensor, or a
-  different time range when visibility is incomplete.
+That distinction matters in a real SOC. A connected agent doesn't guarantee
+every event you want is being collected, and different products normalize
+fields differently (here, raw XML in Splunk). A missing alert isn't proof that
+nothing happened. When visibility is incomplete, the move is to pivot to raw
+events, host artifacts, another sensor, or a different time range.
 
 ## Visibility Gaps Documented
 
@@ -721,75 +701,59 @@ This matters in a SOC because:
 
 ## 8.1 `EventCode=1` Returned No Sysmon Events
 
-**Symptom:** the first visibility check returned one `WinEventLog:System` event
-and no Sysmon events.
-
-**Root cause:** Sysmon events arrive as raw XML; `EventCode` is not extracted.
-The System event matched only because it shares ID 1.
-
-**Fix:** string search plus `rex` on `<EventID>`, `<EventRecordID>`, and
-`<Data Name='...'>`. No config change.
+The first visibility check came back with one `WinEventLog:System` event and no
+Sysmon events at all. Sysmon events arrive as raw XML with no `EventCode`
+extracted, and the System event only matched because it shares ID 1. A string
+search plus `rex` on `<EventID>`, `<EventRecordID>`, and `<Data Name='...'>`
+solved it without any config change.
 
 ## 8.2 A Fresh Event Did Not Appear for Minutes
 
-**Symptom:** a `whoami` run at 02:12:50 was still missing after five minutes.
-
-**Diagnosis:** measured `_indextime - _time` per 5-minute bucket; collection was
-running but lagging up to ~15 minutes and draining.
-
-**Fix:** none needed - the event arrived with 403 s lag. Adopted a wait-one-cycle
-rule before concluding absence.
+A `whoami` run at 02:12:50 was still missing five minutes later. Measuring
+`_indextime - _time` per 5-minute bucket showed collection was running, just
+lagging up to ~15 minutes and draining. No fix was needed, since the event
+arrived with 403 s lag, but it led to the wait-one-cycle rule before concluding
+anything is absent.
 
 ## 8.3 Every Event Appeared Two or Three Times
 
-**Symptom:** the same `EventRecordID` indexed repeatedly, with copies ~400 s
-apart.
-
-**Root cause:** the Phase 9 Universal Forwarder defect - the
+The same `EventRecordID` was indexed repeatedly, with copies ~400 s apart. This
+was the Phase 9 Universal Forwarder defect: the
 `Unable to set seek position to the given bookmark` error after the idle gap,
 followed by the `splunk-winevtlog.exe` helper cycling and re-sending events.
-
-**Fix:** `dedup EventRecordID` in every search (validated 5 -> 2). Full Phase 9
-remediation deferred and tracked rather than changed mid-phase.
+`dedup EventRecordID` in every search handled it (validated 5 -> 2). The full
+Phase 9 remediation was deferred and tracked rather than applied mid-phase.
 
 ## 8.4 Splunk Health Warning
 
-**Symptom:** health indicator cycling red / yellow / green.
-
-**Root cause:** IOWait on `splunk-soc` - host disk pressure.
-
-**Fix:** kept only the two VMs needed per step; swapped `splunk-soc` for
-`wazuh-server` for the final verification.
+The health indicator kept cycling red / yellow / green, caused by IOWait on
+`splunk-soc` from host disk pressure. Keeping only the two VMs needed per step
+running, and swapping `splunk-soc` for `wazuh-server` for the final
+verification, kept it manageable.
 
 ## 8.5 Administrator Groups Showed as `Unknown SID type`
 
-**Symptom:** domain group names missing from `whoami /groups`.
-
-**Root cause:** DC01 off; cached-credential logon cannot resolve names.
-
-**Fix:** identified groups by well-known RID. Not a fault.
+Domain group names were missing from `whoami /groups`. With DC01 off, a
+cached-credential logon can't resolve names. Identifying the groups by
+well-known RID was enough. This wasn't a fault.
 
 ## 8.6 The Crontab Edit Was Missing From the Cron Journal
 
-**Symptom:** `journalctl -u cron` showed executions but no `REPLACE`.
-
-**Root cause:** the edit is logged by the `crontab` program under its own
-syslog identifier, not by the cron service.
-
-**Fix:** `journalctl -t crontab`.
+`journalctl -u cron` showed executions but no `REPLACE`. The edit is logged by
+the `crontab` program under its own syslog identifier, not by the cron service,
+so `journalctl -t crontab` was the place to look.
 
 ## General Troubleshooting Method
 
-When endpoint evidence was incomplete, I checked:
-
-1. The correct host and time range (including the UTC/EDT offset).
-2. The expected event source and event ID - with the channel, not the ID alone.
-3. Raw telemetry before normalized fields.
-4. Ingestion lag and duplication (`_indextime - _time`) before concluding absence.
-5. Exact command-line strings and artifact names.
-6. Parent and child process relationships by process ID.
-7. Host artifacts that could confirm execution.
-8. Cleanup evidence after containment - by behavior, not just file absence.
+Whenever endpoint evidence came up short, the same checks applied in roughly
+the same order. First, the right host and time range, including the UTC/EDT
+offset. Then the expected event source and event ID, read together with the
+channel and never the ID alone. Raw telemetry came before normalized fields,
+and ingestion lag and duplication (`_indextime - _time`) got measured before
+concluding anything was absent. After that came exact command-line strings and
+artifact names, parent and child relationships by process ID, and host
+artifacts that could confirm execution. And after containment, cleanup was
+verified by behavior, not just by files being gone.
 
 ---
 
@@ -836,46 +800,48 @@ The structure I used, reusable for future endpoint alerts.
 
 # 10. Skills Demonstrated
 
-- Endpoint and EDR investigation workflow.
-- Sysmon Event ID 1 and 11 analysis.
-- Splunk raw XML review and `rex` field extraction.
-- Ingestion-lag and duplicate-event measurement (`_indextime`, `dedup EventRecordID`).
-- Forwarder internal-log review (`index=_internal`) to root-cause pipeline faults.
-- Parent-child process reconstruction by process ID.
-- Suspicious PowerShell investigation.
-- Scheduled-task persistence investigation, including service-attributed artifacts.
-- Linux cron persistence review across `crontab`, `stat`, and the journal.
-- Endpoint timeline construction across Windows and Linux.
-- Actor and integrity-level verification before generating telemetry.
-- Evidence-safe SOC conclusions.
-- Visibility-gap recognition and sensor attribution.
-- Containment and verified cleanup decisions.
+The core of this phase was the endpoint and EDR investigation workflow itself:
+Sysmon Event ID 1 and 11 analysis, rebuilding parent-child process chains by
+process ID, and building timelines across both Windows and Linux. It covered a
+suspicious PowerShell case, a scheduled-task persistence case where the
+artifact belonged to a service rather than the user, and a Linux cron case
+pieced together from `crontab`, `stat`, and the journal.
+
+A lot of the real work happened in the pipeline. That meant reading raw XML in
+Splunk and extracting fields with `rex`, measuring ingestion lag and duplicates
+with `_indextime` and `dedup EventRecordID`, and reading the forwarder's
+internal logs (`index=_internal`) to root-cause what was going wrong.
+
+Around all of it: checking the actor and integrity level before generating
+telemetry, writing evidence-safe conclusions, recognizing visibility gaps and
+which sensor supplied what, and making containment decisions with cleanup
+verified by behavior.
 
 ---
 
 # 11. Interview-Ready Summary
 
-In Phase 12, I completed three endpoint investigations: a suspicious PowerShell
-process chain using `-NoProfile -ExecutionPolicy Bypass`, scheduled-task
-persistence created by a domain administrator, and Linux cron persistence. I
-reconstructed each timeline - Windows process trees by process ID from Sysmon
-telemetry in Splunk, and the Linux case from crontab logs, file metadata, and
-the cron journal - and documented what the evidence did and did not prove before
-choosing containment and verifying cleanup.
-
-Before I could trust the telemetry, I had to diagnose the pipeline itself.
-Sysmon events were arriving as raw XML with no extracted event code, and a known
-Universal Forwarder defect had resurfaced after an idle period, producing
-duplicate events and up to fifteen minutes of ingestion lag. I measured the lag
-with `_indextime`, confirmed in the forwarder's internal logs that it was the
-same bookmark error I had documented in Phase 9, confirmed no events were being
-lost, and adapted my searches with `rex` extraction and `dedup` on the event
-record ID instead of changing configuration mid-investigation.
-
-The main lessons were that suspicious techniques do not automatically prove
-compromise, that a missing field or a missing log line is not missing activity,
-and that a persistence artifact can be attributed to a system service rather
-than to the user who caused it.
+> Phase 12 was three endpoint investigations: a suspicious PowerShell process
+> chain using `-NoProfile -ExecutionPolicy Bypass`, scheduled-task persistence
+> created by a domain administrator, and Linux cron persistence. I rebuilt each
+> timeline, the Windows process trees by process ID from Sysmon telemetry in
+> Splunk and the Linux case from crontab logs, file metadata, and the cron
+> journal, and wrote down what the evidence did and didn't prove before
+> choosing containment and verifying cleanup.
+>
+> Before any of that, I had to make sure the telemetry could be trusted. Sysmon
+> events were arriving as raw XML with no extracted event code, and a known
+> Universal Forwarder defect had come back after an idle period, causing
+> duplicate events and up to fifteen minutes of ingestion lag. I measured the
+> lag with `_indextime`, matched the forwarder's internal logs to the same
+> bookmark error I'd documented in Phase 9, confirmed nothing was being lost,
+> and adapted my searches with `rex` extraction and `dedup` on the event record
+> ID instead of changing configuration in the middle of an investigation.
+>
+> What stuck with me: a suspicious technique doesn't automatically mean
+> compromise, a missing field or log line isn't missing activity, and a
+> persistence artifact can belong to a system service rather than the user who
+> caused it.
 
 ---
 
@@ -883,33 +849,29 @@ than to the user who caused it.
 
 Phase 12 is complete.
 
-I can now:
+Coming out of it, I can rebuild a Windows process chain from Sysmon telemetry by
+process ID, read suspicious PowerShell flags in context, and recognize normal
+artifacts like the `__PSScriptPolicyTest` files. Scheduled-task persistence
+now means checking the Task Scheduler service's on-disk artifact, not just the
+user's command, and a Linux persistence timeline can be built from crontab
+logs, file metadata, and the cron journal.
 
-- Reconstruct a Windows endpoint process chain from Sysmon telemetry, linked by
-  process ID.
-- Review suspicious PowerShell flags in context, and recognize normal PowerShell
-  artifacts like `__PSScriptPolicyTest` files.
-- Investigate scheduled-task persistence, including the Task Scheduler service's
-  on-disk artifact.
-- Build a Linux persistence timeline from crontab logs, file metadata, and the
-  cron journal.
-- Extract useful fields from raw Sysmon XML in Splunk.
-- Measure ingestion lag and remove duplicate events before trusting a result.
-- Separate suspicious behavior from confirmed compromise.
-- Explain visibility limitations, and which sensor supplied which evidence.
-- Choose and document containment, and verify cleanup by behavior.
+On the tooling side, pulling fields out of raw Sysmon XML in Splunk and
+measuring lag and duplicates before trusting a result are now habits. Just as
+important is the judgment part: keeping suspicious behavior separate from
+confirmed compromise, being clear about visibility limits and which sensor
+supplied which evidence, and documenting containment with cleanup verified by
+behavior.
 
 ## Up Next
 
 **Phase 13 - IAM, Hardening, and Least Privilege**
 
-The next phase uses the identity and endpoint findings from Track 3 to review
-administrative exposure, stale accounts, service accounts, local and domain
-privilege, logging gaps, and prioritized hardening recommendations. Inputs from
-this phase:
-
-- The built-in domain Administrator used interactively on a workstation, with
-  cached credentials.
-- A group-writable script executed by cron (`umask 002`).
-- The logging gaps in Section 7.
-- The unresolved forwarder defect, tracked as a remediation item.
+The next phase takes the identity and endpoint findings from Track 3 and turns
+them into a review of administrative exposure, stale accounts, service
+accounts, local and domain privilege, logging gaps, and prioritized hardening
+recommendations. This phase hands it four inputs: the built-in domain
+Administrator used interactively on a workstation with cached credentials, a
+group-writable script executed by cron (`umask 002`), the logging gaps in
+Section 7, and the unresolved forwarder defect, now tracked as a remediation
+item.
