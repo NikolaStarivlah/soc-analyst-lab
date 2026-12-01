@@ -12,35 +12,38 @@
 
 ## Completion Summary
 
-Phase 13 was a defensive identity and access management review of the
-`nikola.local` Active Directory lab. I collected the live state of domain
+This phase was a defensive identity and access management review of the
+`nikola.local` Active Directory lab. The plan was simple: pull the live state
+of everything that decides who can do what, rate it, fix what was safe to fix,
+and leave the risky changes for a proper change process. That meant domain
 accounts, privileged group membership, service-account settings, Kerberos
 pre-authentication, SPNs, sign-in context, the domain password and lockout
-policy, and local Administrators membership on the Windows 10 endpoint. I then
-rated each finding, separated safe fixes from access-sensitive changes, and
-applied and validated the safe ones.
+policy, and local Administrators membership on the Windows 10 endpoint.
 
-The review produced **11 findings**: the guide's 10 finding areas, mapped to
-this lab's real accounts, plus one additional finding (IAM-11) that the same
-method surfaced in this domain. Nine individual configuration changes were
-made across six remediation areas, each with a before/after check. Five items
-were documented for controlled change instead of being changed casually.
+The review came out at **11 findings**. Ten of them are the guide's finding
+areas mapped onto this lab's real accounts; the eleventh (IAM-11) turned up
+when the same method was applied to this domain's data. Nine individual
+configuration changes went in across six remediation areas, each with a
+before/after check. Five items were documented for controlled change instead
+of being changed casually.
 
-Two results went beyond the guide:
+Two results went beyond the guide.
 
-1. **Policy durability.** The domain password and lockout settings were also
-   defined in the Default Domain Policy GPO. A direct
-   `Set-ADDefaultDomainPasswordPolicy` change would have passed an immediate
-   re-query but been overwritten on a later Group Policy refresh. I confirmed
-   this from the GPO report, made the change in the GPO, and validated both the
-   effective policy and the GPO source.
-2. **A documentation discrepancy.** The Phase 10 log records `helpdesk.user1`
-   being added to `IT Admins`, but AD replication metadata shows the live
-   group has never held a member and was never rolled back. This is recorded
-   as a documentation-integrity note with the evidence needed to close it.
+The first was about policy durability. The domain password and lockout
+settings were also defined in the Default Domain Policy GPO, so a direct
+`Set-ADDefaultDomainPasswordPolicy` change would have passed an immediate
+re-query and then been overwritten on a later Group Policy refresh. The GPO
+report confirmed it, so the change was made in the GPO, and both the effective
+policy and the GPO source were validated.
+
+The second was a documentation discrepancy. The Phase 10 log records
+`helpdesk.user1` being added to `IT Admins`, but AD replication metadata shows
+the live group has never held a member and was never rolled back. That is
+recorded as a documentation-integrity note, along with the evidence needed to
+close it.
 
 No production systems or real user data were involved. The review established
-configuration exposure; it did not prove credential theft, Kerberos ticket
+configuration exposure. It did not prove credential theft, Kerberos ticket
 abuse, unauthorized administrator use, or compromise.
 
 ### Final Deliverables
@@ -60,8 +63,8 @@ abuse, unauthorized administrator use, or compromise.
 
 # 1. Objective
 
-The goal was to practice the hardening workflow expected of a cybersecurity
-analyst:
+The point of this phase was to practice the hardening workflow a
+cybersecurity analyst is expected to run:
 
 ```text
 Define the review scope
@@ -73,16 +76,17 @@ Define the review scope
   -> Document remaining risk and production recommendations
 ```
 
-This phase was a configuration and access review, not an attack simulation.
+Nothing was attacked here. This was a configuration and access review.
 
 ---
 
 # 2. Lab Environment and Guide Substitutions
 
-The phase guide was a finished write-up from another lab rather than a set of
-instructions. It used placeholder identities that do not exist here - the same
-situation as Phases 6 and 12. I followed its scope and finding structure but
-collected the real state of this domain before rating anything.
+Once again the phase guide turned out to be a finished write-up from someone
+else's lab rather than a set of instructions, the same situation as Phases 6
+and 12. Its placeholder identities don't exist here. I kept its scope and
+finding structure, but collected the real state of this domain before rating
+anything.
 
 | Guide value | This lab |
 |---|---|
@@ -91,24 +95,24 @@ collected the real state of this domain before rating anything.
 | `mmajeed` (named local admin) | `DESKTOP-BN86O9N\Nikola` (Phase 1 setup account) |
 | `svc_sql` | Does not exist. The same risk (non-expiring service password) was found on `svc_legacy` and `svc_web` |
 
-I did not create `svc_sql` just to remediate it. That would have turned the
-review into a reenactment of someone else's results.
+Creating `svc_sql` just so I could remediate it was never on the table. That
+would have turned the review into a reenactment of someone else's results.
 
 | System | Role | Address |
 |---|---|---|
 | DC01 | Windows Server 2022 domain controller, `nikola.local` / `NIKOLA`, PDC Emulator | 192.168.56.10 (static) |
 | windows10victim | `DESKTOP-BN86O9N`, domain-joined endpoint | 192.168.56.114 |
 
-Only DC01 and the workstation were powered on (the Phase 10/11 two-VM rule for
-host RAM). Splunk was not needed for this phase.
+Only DC01 and the workstation were powered on, following the Phase 10/11
+two-VM rule for host RAM. Splunk wasn't needed.
 
 ---
 
 # 3. Pre-Flight and Rollback Point
 
-Because this phase changes domain policy and accounts, I took a pre-change
-snapshot named `Phase13-Pre-IAM-Review` on both DC01 (21:20) and
-windows10victim before making any change.
+Since this phase touches domain policy and accounts, a rollback point came
+first: a snapshot named `Phase13-Pre-IAM-Review` on both DC01 (21:20) and
+windows10victim, taken before any change.
 
 DC01 pre-flight results:
 
@@ -120,9 +124,9 @@ DC01 pre-flight results:
 | AD module and domain | Loaded; `nikola.local`, NetBIOS `NIKOLA`, PDC Emulator `DC01.nikola.local` |
 | Evaluation licence (`slmgr /dlv`) | Initial grace period, 3,110 minutes remaining, 5 rearms left |
 
-The licence check matters because an expired grace period caused DC01's silent
-shutdowns in Phase 10. The remaining time was enough for the phase, so no
-rearm was done mid-phase; it is tracked for the next session.
+The licence check is there because an expired grace period caused DC01's
+silent shutdowns in Phase 10. There was enough time left for the phase, so I
+didn't rearm mid-phase; it's tracked for the next session.
 
 ---
 
@@ -148,12 +152,13 @@ Get-ADUser -Filter * -Properties Enabled,PasswordNeverExpires,DoesNotRequirePreA
 | svc_web | True | **True** | False | **HTTP/webapp.nikola.local** | *(blank)* | 10/5/2026 | |
 | test.employee1 | **True** | False | False | | 9/30/2026 | 9/29/2026 | |
 
-No unexpected accounts were present, and both Phase 11 service accounts still
-existed. `krbtgt` being disabled with an SPN and `AdminCount=1` is normal.
+Nothing unexpected showed up, and both Phase 11 service accounts were still
+there. `krbtgt` being disabled with an SPN and `AdminCount=1` is normal.
 
-`test.employee1` showed a blank `AdminCount` even though Phase 11 added it to
-Domain Admins. That is consistent with the evidence: it was a member for about
-nine seconds, too short for the hourly SDProp process to stamp it.
+One thing looked odd at first: `test.employee1` had a blank `AdminCount` even
+though Phase 11 put it in Domain Admins. That's consistent with the evidence.
+It was a member for about nine seconds, too short for the hourly SDProp
+process to stamp it.
 
 ## 4.2 Privileged Group Membership
 
@@ -174,18 +179,17 @@ foreach ($g in $groups) {
 | Account Operators, Backup Operators, Server Operators, Print Operators, DnsAdmins | empty |
 | IT Admins (custom, Phase 10) | **empty** |
 
-The try/catch was deliberate: a lookup failure prints an error instead of
-looking like an empty group.
+The try/catch is there on purpose. Without it, a lookup failure can look
+exactly like an empty group.
 
-Results:
+The Phase 11 Domain Admins add/remove left nothing behind. Neither service
+account is privileged, which lowers the impact of the `svc_web` SPN exposure.
+The bigger picture is that the built-in `Administrator` is the only privileged
+identity in the domain. There are no separate named admin accounts, so all
+administrative work runs through one predictable, high-value account.
 
-- The Phase 11 Domain Admins add/remove left no residual membership.
-- Neither service account is privileged, which lowers the impact of the
-  `svc_web` SPN exposure.
-- The built-in `Administrator` is the only privileged identity in the domain.
-  There are no separate named admin accounts. All administrative work runs
-  through one predictable, high-value account.
-- `IT Admins` being empty contradicted the Phase 10 log. See Section 9.1.
+And `IT Admins` being empty contradicted the Phase 10 log. That gets its own
+section (9.1).
 
 ## 4.3 Domain Password and Lockout Policy
 
@@ -206,8 +210,8 @@ Get-ADFineGrainedPasswordPolicy -Filter * | Select-Object Name, Precedence, Appl
 | Fine-grained password policies | None |
 
 With no fine-grained policies, the default domain policy governs every
-account. The 42-day maximum age is also why the four
-`PasswordNeverExpires=True` accounts matter: they bypass that control.
+account. That 42-day maximum age is also why the four
+`PasswordNeverExpires=True` accounts matter: they skip that control entirely.
 
 ## 4.4 Endpoint Local Administrators
 
@@ -224,21 +228,22 @@ Get-LocalUser | Select-Object Name, Enabled, LastLogon
 | `DESKTOP-BN86O9N\Nikola` | User | Local | Phase 1 setup account, **enabled**, last logon 9/30/2026 12:33 AM |
 | `NIKOLA\Domain Admins` | Group | ActiveDirectory | Domain Admins administer the workstation |
 
-All other local accounts (`DefaultAccount`, `Guest`, `WDAGUtilityAccount`)
-were disabled.
+The other local accounts (`DefaultAccount`, `Guest`, `WDAGUtilityAccount`)
+were all disabled.
 
 ## 4.5 Real-Time Sign-In Context
 
-`Get-LocalUser` run on DC01 by mistake (Section 9.2) returned the domain
-accounts with DC01's real-time, non-replicated `lastLogon` value. It turned out
-to be useful evidence:
+This evidence came from a mistake. I ran `Get-LocalUser` in the DC01 window by
+accident (Section 9.2), and it returned the domain accounts with DC01's
+real-time, non-replicated `lastLogon` value. That turned out to be useful.
 
-- `soc.analyst1` showed **10/5** here but **9/30** in `LastLogonDate`,
-  confirming the 9-14 day replication lag in `lastLogonTimestamp`.
-- `svc_legacy` and `svc_web` were blank even here. DC01 is the only domain
-  controller, so this is authoritative: neither account has ever authenticated
-  as itself. Phase 11's 4769 service-ticket request was *for* `svc_web`, which
-  does not count as `svc_web` logging on.
+For `soc.analyst1` it showed **10/5**, against **9/30** in `LastLogonDate`,
+which confirms the 9-14 day replication lag in `lastLogonTimestamp`.
+
+`svc_legacy` and `svc_web` were blank even here. DC01 is the only domain
+controller, so that's authoritative: neither account has ever authenticated as
+itself. Phase 11's 4769 service-ticket request was *for* `svc_web`, and a
+ticket issued for an account doesn't count as that account logging on.
 
 ---
 
@@ -267,15 +272,15 @@ discrepancy - Section 9.1.
 
 ## IAM-01 - Built-in Administrator Enabled and Sole Privileged Identity
 
-**Evidence:** `Administrator` enabled; the only member of Domain Admins,
-Enterprise Admins, Schema Admins, Administrators, and Group Policy Creator
-Owners. Used interactively on `DESKTOP-BN86O9N` in Phase 12 and again in this
-phase through `runas`, which places the domain admin credential on a
-workstation.
+**Evidence:** `Administrator` is enabled and is the only member of Domain
+Admins, Enterprise Admins, Schema Admins, Administrators, and Group Policy
+Creator Owners. It was used interactively on `DESKTOP-BN86O9N` in Phase 12 and
+again in this phase through `runas`, which puts the domain admin credential on
+a workstation.
 
 **Why it matters:** One predictable, maximum-privilege account carries all
-administration, which removes accountability and makes any credential exposure
-domain-wide.
+administration. That removes accountability, and any exposure of that one
+credential is domain-wide.
 
 **Production recommendation:** Separate named admin accounts, tiered
 administration (no domain admin logons to workstations), monitoring of
@@ -289,25 +294,25 @@ lock administration out of the lab.
 
 **Evidence:** `PasswordNeverExpires=True`, password last set 9/18/2026.
 
-**Lab action:** Documented. Rotation of the only privileged credential needs
-planning to avoid losing access.
+**Lab action:** Documented. Rotating the only privileged credential needs
+planning, or it's an easy way to lose access.
 
 ## IAM-03 - Service Account Passwords Never Expire
 
-**Evidence:** `svc_legacy` and `svc_web` both `PasswordNeverExpires=True`.
-The guide's equivalent was `svc_sql`, which does not exist in this lab.
+**Evidence:** `svc_legacy` and `svc_web` are both `PasswordNeverExpires=True`.
+The guide's equivalent was `svc_sql`, which doesn't exist in this lab.
 
-**Production recommendation:** Confirm owner, rotate through change control,
-remove the flag, and use a gMSA where supported.
+**Production recommendation:** Confirm the owner, rotate through change
+control, remove the flag, and use a gMSA where supported.
 
 **Lab action:** Remediated (Section 7.1).
 
 ## IAM-04 - `svc_legacy` Does Not Require Kerberos Pre-Authentication
 
-**Evidence:** `DoesNotRequirePreAuth=True`, UAC `0x400200`. Created
+**Evidence:** `DoesNotRequirePreAuth=True`, UAC `0x400200`. This was created
 deliberately in Phase 11 Scenario 2.
 
-**Why it matters:** The account is AS-REP roastable: anyone can request
+**Why it matters:** The account is AS-REP roastable. Anyone can request
 encrypted material for it and attack the password offline.
 
 **Lab action:** Remediated (Section 7.2).
@@ -320,14 +325,13 @@ group.
 
 **Why it matters:** An SPN is legitimate when a service needs Kerberos, but
 any domain user can request a ticket for it. RC4 tickets are derived from the
-account's NTLM hash and are the target of Kerberoasting.
+account's NTLM hash, which is exactly what Kerberoasting goes after.
 
 **Production recommendation:** Confirm owner and purpose, use a long managed
 credential or gMSA, enforce AES-only encryption types, keep it unprivileged,
 and monitor 4769 activity.
 
-**Lab action:** Documented. The SPN's presence is not a misconfiguration by
-itself.
+**Lab action:** Documented. Having an SPN isn't a misconfiguration by itself.
 
 ## IAM-06 - Account Lockout Disabled
 
@@ -348,32 +352,34 @@ an account.
 **Evidence:** Blank `LastLogonDate` *and* blank real-time `lastLogon` on the
 only domain controller for `svc_legacy` and `svc_web`.
 
-**Why it matters:** An enabled account with no use is attack surface without
-business value. But missing sign-in data alone is not enough to disable it -
-ownership and dependent services must be confirmed first.
+**Why it matters:** An enabled account nobody uses is attack surface with no
+business value. Missing sign-in data alone still isn't enough to disable it,
+though. Ownership and dependent services have to be confirmed first.
 
-**Lab action:** Documented for ownership review. The real-time `lastLogon`
-check makes this evidence stronger than the guide's.
+**Lab action:** Documented for ownership review. Checking the real-time
+`lastLogon` makes this evidence stronger than the guide's version.
 
 ## IAM-09 - Enabled Test Account
 
-**Evidence:** `test.employee1` enabled; used for Phase 10 and 11 testing.
+**Evidence:** `test.employee1` was enabled; it was used for Phase 10 and 11
+testing.
 
 **Lab action:** Remediated - disabled, not deleted (Section 7.3).
 
 ## IAM-10 - Broad Endpoint Local Administrator Membership
 
-**Evidence:** `Nikola` (enabled local account) and `NIKOLA\Domain Admins` in
-the local Administrators group.
+**Evidence:** `Nikola` (enabled local account) and `NIKOLA\Domain Admins` are
+in the local Administrators group.
 
-**Lab action:** Partially remediated. `Nikola` removed (Section 7.6).
-Domain Admins retained to keep lab administration working.
+**Lab action:** Partially remediated. `Nikola` was removed (Section 7.6).
+Domain Admins stayed so lab administration keeps working.
 
-**Recovery caveat recorded before the change:** `Nikola` was the
-workstation's only enabled local admin. After removal, offline admin access
-depends on cached Domain Admin credentials - and in this same session the
-cached/local logon path failed in a way that was not fully explained (Section
-9.3). The change went ahead with a snapshot and a one-line rollback available.
+**Recovery caveat, recorded before the change:** `Nikola` was the
+workstation's only enabled local admin. After removing it, offline admin
+access depends on cached Domain Admin credentials, and in this same session
+the cached/local logon path had already failed in a way I couldn't fully
+explain (Section 9.3). I went ahead anyway because a snapshot and a one-line
+rollback were both ready.
 
 **Production recommendation:** Separate workstation admin accounts, remove
 Domain Admins from endpoint administration, manage membership by policy,
@@ -381,11 +387,11 @@ deploy Windows LAPS, and monitor membership changes.
 
 ## IAM-11 - Standard User Password Never Expires (Not in Guide)
 
-**Evidence:** `soc.analyst1`, a standard user, `PasswordNeverExpires=True`.
+**Evidence:** `soc.analyst1`, a standard user, is `PasswordNeverExpires=True`.
 
-**Why it matters:** There is even less justification for this on a regular
-user than on a service account. It was found by applying the guide's method
-to this domain's real data.
+**Why it matters:** This is even harder to justify on a regular user than on
+a service account. It surfaced from applying the guide's method to this
+domain's real data, not from the guide itself.
 
 **Lab action:** Remediated (Section 7.5).
 
@@ -393,9 +399,9 @@ to this domain's real data.
 
 # 7. Remediation and Validation
 
-Every change used the same pattern: record the before state, make the change,
-validate the after state with something stronger than the flag alone where
-possible.
+Every change followed the same pattern: record the before state, make the
+change, then validate the after state with something stronger than the flag
+itself wherever possible.
 
 ## 7.1 IAM-03 - Service Account Password Expiry
 
@@ -412,10 +418,10 @@ $accts | ForEach-Object { Get-ADUser $_ -Properties PasswordNeverExpires,Passwor
 | svc_legacy | True | False | 11/16/2026 9:23:29 AM |
 | svc_web | True | False | 11/16/2026 9:29:26 AM |
 
-The computed expiry proves the domain policy now applies to the accounts, not
-just that a flag changed. The expiry shows one hour earlier than the 10:23 /
-10:29 AM set times because daylight saving time ends on Nov 1: the 42 days are
-counted in UTC and displayed in EST.
+The computed expiry is the real proof here: it shows the domain policy now
+applies to these accounts, not just that a flag flipped. The expiry reads one
+hour earlier than the 10:23 / 10:29 AM set times because daylight saving time
+ends on Nov 1. The 42 days are counted in UTC and displayed in EST.
 
 ## 7.2 IAM-04 - Re-Enable Kerberos Pre-Authentication
 
@@ -441,15 +447,16 @@ Disable-ADAccount -Identity test.employee1
 | Before | True | `0x200` | 9/30/2026 4:13:34 PM |
 | After | False | `0x202` | 9/30/2026 4:13:34 PM |
 
-Disabling rather than deleting keeps the change reversible and keeps the
+Disabling instead of deleting keeps the change reversible and keeps the
 account's SID (`-1106`) resolvable in the Phase 10 and 11 evidence.
 
 ## 7.4 IAM-06 and IAM-07 - Password and Lockout Policy (in the GPO)
 
 ### Why not just use the cmdlet
 
-The guide says the policy was changed and re-queried but not how. Before
-changing anything I checked which source controlled the policy:
+The guide says the policy was changed and re-queried, but not how. Before
+touching anything, I wanted to know which source actually controlled the
+policy:
 
 ```powershell
 [xml]$r = Get-GPOReport -Name 'Default Domain Policy' -ReportType Xml
@@ -457,16 +464,16 @@ $r.GPO.Computer.ExtensionData.Extension.Account |
   Select-Object Name, Type, SettingNumber, SettingBoolean | Format-Table -AutoSize
 ```
 
-The GPO defined `LockoutBadCount 0` and `MinimumPasswordLength 7` (plus
+The GPO defined `LockoutBadCount 0` and `MinimumPasswordLength 7`, plus
 history 24, max age 42, min age 1, complexity on, reversible encryption off,
-and the Kerberos policy). `LockoutDuration` and `ResetLockoutCount` were not
-defined, which is why the effective policy showed the built-in 30-minute
-defaults.
+and the Kerberos policy. `LockoutDuration` and `ResetLockoutCount` weren't
+defined, which explains why the effective policy showed the built-in
+30-minute defaults.
 
-Because the GPO defines these settings, a direct
-`Set-ADDefaultDomainPasswordPolicy` change would have shown correctly on an
+That settled it. With the GPO defining these settings, a direct
+`Set-ADDefaultDomainPasswordPolicy` change would have looked right on an
 immediate re-query and then been overwritten on a later security-policy
-refresh. The hardening would have looked validated without lasting.
+refresh. The hardening would have passed validation without lasting.
 
 ### Change
 
@@ -487,12 +494,12 @@ Then `gpupdate /force`.
 | Effective (`Get-ADDefaultDomainPasswordPolicy`) | 12 | 5 | 00:15:00 | 00:15:00 |
 | Source (Default Domain Policy GPO report) | 12 | 5 | 15 | 15 |
 
-Both layers agree, so a GPO refresh reapplies these values instead of
+Both layers agree, so a GPO refresh will reapply these values instead of
 reverting them.
 
-**Production nuance:** the 12-character minimum applies only at each
-account's next password change. This validation proves the policy changed,
-not that existing passwords comply.
+There's a production nuance worth stating: the 12-character minimum only
+applies at each account's next password change. This validation proves the
+policy changed. It doesn't prove existing passwords comply.
 
 ## 7.5 IAM-11 - Standard User Password Expiry
 
@@ -505,8 +512,8 @@ Set-ADUser -Identity soc.analyst1 -PasswordNeverExpires $false
 | Before | True | 9/29/2026 4:48:44 PM | - |
 | After | False | 9/29/2026 4:48:44 PM | 11/10/2026 3:48:44 PM |
 
-At that date Windows will prompt for a new password, which must meet the new
-12-character minimum.
+At that date Windows would prompt for a new password, which has to meet the
+new 12-character minimum.
 
 > **Erratum (added Nov 30, 2026, during Phase 14):** this change was recorded
 > here but never applied. The Phase 14 pre-flight found `soc.analyst1` still
@@ -534,11 +541,12 @@ Remove-LocalGroupMember -Group Administrators -Member 'DESKTOP-BN86O9N\Nikola'
 | Before | `Administrator` (disabled), `Nikola`, `NIKOLA\Domain Admins` |
 | After | `Administrator` (disabled), `NIKOLA\Domain Admins` |
 
-`Nikola` remains **enabled** as a standard user - least privilege, not
-deletion. The shell that made the change was running through Domain Admins,
-which proved admin access still worked after the change.
+`Nikola` stays **enabled** as a standard user. The goal was least privilege,
+not deletion. The shell that made the change was itself running through Domain
+Admins, which proved admin access still worked afterwards.
 
-Rollback, only needed if admin access to the workstation is lost:
+The rollback is one line, needed only if admin access to the workstation is
+ever lost:
 
 ```powershell
 Add-LocalGroupMember -Group Administrators -Member 'DESKTOP-BN86O9N\Nikola'
@@ -557,11 +565,11 @@ Add-LocalGroupMember -Group Administrators -Member 'DESKTOP-BN86O9N\Nikola'
    re-applied 11/28/2026 - see the Section 7.5 erratum.)*
 9. `Nikola` removed from endpoint local Administrators.
 
-That is nine changes across six remediation areas: service-account
-settings, the test account, password length, lockout, local admin
-membership, and the standard-user password expiry. The guide's seven changes
-are all covered (its `svc_sql` change maps to item 1); items 2 and 8 come
-from this lab's own evidence.
+That's nine changes across six remediation areas: service-account settings,
+the test account, password length, lockout, local admin membership, and the
+standard-user password expiry. All seven of the guide's changes are covered
+(its `svc_sql` change maps to item 1). Items 2 and 8 came from this lab's own
+evidence.
 
 ---
 
@@ -581,125 +589,117 @@ from this lab's own evidence.
 
 ## 9.1 `IT Admins` Was Empty Despite a Documented Addition
 
-**Symptom:** The Phase 10 log records `helpdesk.user1` being added to
-`IT Admins` (Mini-Ticket 02, Event 4728) with no recorded removal, but the live
-group was empty.
+According to the Phase 10 log, `helpdesk.user1` was added to `IT Admins`
+(Mini-Ticket 02, Event 4728), with no removal ever recorded. The live group
+was empty.
 
-**Investigation:**
+Replication metadata was the way to find out whether a member had ever been
+there:
 
 ```powershell
 Get-ADGroup 'IT Admins' -Properties whenCreated, whenChanged, member
 Get-ADReplicationAttributeMetadata -Object (Get-ADGroup 'IT Admins').DistinguishedName -Server DC01 -ShowAllLinkedValues
 ```
 
-- `whenCreated` and `whenChanged` were both 9/29/2026 5:13:34 PM.
-- Every attribute was at Version 1, and there was no `member` metadata row at
-  all. AD keeps removed members as tombstoned links for 180 days by default,
-  so a removal eight days earlier would still have been visible. The group has
-  never held a member.
-- A snapshot rollback was ruled out: DC01's only snapshot was the one taken
-  this session, and windows10victim's newest earlier snapshot was from 9/4,
-  before Phase 10.
+`whenCreated` and `whenChanged` were both 9/29/2026 5:13:34 PM. Every
+attribute was at Version 1, and there was no `member` metadata row at all. AD
+keeps removed members as tombstoned links for 180 days by default, so a
+removal eight days earlier would still have been visible. The group has never
+held a member. A snapshot rollback doesn't explain it either: DC01's only
+snapshot was the one taken this session, and windows10victim's newest earlier
+snapshot was from 9/4, before Phase 10.
 
-**Conclusion:** What the Phase 10 4728 event changed cannot be determined from
-DC01 alone. 4728 is logged only for domain global security groups, so it was
-a domain group - but not this object. The most likely explanation is that a
-Phase 10 step did not apply as documented.
+So what did the Phase 10 4728 event actually change? That can't be determined
+from DC01 alone. 4728 is logged only for domain global security groups, so it
+was a domain group, just not this object. My best explanation is that a Phase
+10 step didn't apply as documented, but that's an inference, not something
+the evidence proves.
 
-**Disposition:** Documentation-integrity note, not a finding. The IAM question
-- does `IT Admins` grant unexpected access now? - is answered: no.
-
-**Evidence needed to close:** the group SID in the Phase 10 4728 event in
-Splunk compared with the live `IT Admins` `objectSid`.
+I filed this as a documentation-integrity note rather than a finding, because
+the IAM question (does `IT Admins` grant unexpected access now?) is answered:
+no. It stays **unresolved** until the group SID in the Phase 10 4728 event in
+Splunk is compared with the live `IT Admins` `objectSid`.
 
 ## 9.2 Commands Run in the DC01 Window Instead of the Workstation
 
-**Symptom:** `Get-LocalGroupMember -Group Administrators` returned "Group
+`Get-LocalGroupMember -Group Administrators` came back with "Group
 Administrators was not found", and `Get-LocalUser` listed domain accounts
-including `krbtgt`.
+including `krbtgt`. Both were my mistake: I'd run them in the DC01 window. A
+domain controller has no local account database, so its "local" users are
+domain users.
 
-**Root cause:** The commands ran on DC01. A domain controller has no local
-account database; its "local" users are domain users.
-
-**Fix:** Ran the commands in the workstation's admin window. Identified the
-correct window by `hostname` (`DESKTOP-BN86O9N`) and by the prompt
-(`C:\Windows\system32>` for the `runas` shell vs `C:\Users\Administrator>` on
-DC01). The mistaken run still produced useful `lastLogon` evidence (Section
-4.5).
+Re-running them in the workstation's admin window fixed it. To tell the
+windows apart from then on, I used `hostname` (`DESKTOP-BN86O9N`) and the
+prompt (`C:\Windows\system32>` for the `runas` shell vs
+`C:\Users\Administrator>` on DC01). The mistaken run still produced useful
+`lastLogon` evidence (Section 4.5).
 
 ## 9.3 Domain Administrator Could Not Log On at the Workstation Login Screen
 
-**Symptom:** `NIKOLA\Administrator` logons at the workstation login screen
-failed with "The user name or password is incorrect." The same password had
-worked on DC01 that evening, and the password text was visually confirmed.
+At the workstation login screen, `NIKOLA\Administrator` kept failing with "The
+user name or password is incorrect." The same password had worked on DC01 that
+evening, and I'd visually confirmed the text I was typing.
 
-**Diagnosis, in order:**
+DC01 was the first place to look. Its Security log had no 4771, 4776, or 4625
+in the prior 30 minutes (query at 22:12). On its own that didn't settle much,
+because Phase 10 issue #6 showed clock skew can produce zero DC events, so
+skew and a connectivity problem both still fit.
 
-1. **DC-side evidence.** DC01's Security log had no 4771, 4776, or 4625 in the
-   prior 30 minutes (query at 22:12). Per Phase 10 issue #6, clock skew can
-   produce zero DC events, so this did not yet separate skew from a
-   connectivity problem.
-2. **Workstation checks** (from a `soc.analyst1` session, which logged on
-   normally):
+The workstation checks came next, run from a `soc.analyst1` session, which
+logged on normally:
 
-   | Check | Result |
-   |---|---|
-   | Time offset to DC01 (`w32tm /stripchart`) | +2.54 s (Kerberos allows 300 s) |
-   | Host-only IP | 192.168.56.114 |
-   | DC01 port 88 (`Test-NetConnection`) | `TcpTestSucceeded True` |
+| Check | Result |
+|---|---|
+| Time offset to DC01 (`w32tm /stripchart`) | +2.54 s (Kerberos allows 300 s) |
+| Host-only IP | 192.168.56.114 |
+| DC01 port 88 (`Test-NetConnection`) | `TcpTestSucceeded True` |
 
-   Clock skew and network were ruled out.
-3. **Controlled attempt.** `runas /user:NIKOLA\Administrator powershell` from
-   the `soc.analyst1` session succeeded. DC01 recorded **4768** for
-   `Administrator` from `192.168.56.114` at 22:16:52, Result Code `0x0`.
-   `auditpol` still showed Success and Failure on Kerberos Authentication
-   Service and Credential Validation, so no logging gap.
+That ruled out clock skew and the network.
 
-**What the timestamps showed:** The workstation's own computer account
+A controlled attempt came last: `runas /user:NIKOLA\Administrator powershell`
+from the `soc.analyst1` session worked. DC01 recorded **4768** for
+`Administrator` from `192.168.56.114` at 22:16:52, Result Code `0x0`.
+`auditpol` still showed Success and Failure on Kerberos Authentication Service
+and Credential Validation, so this wasn't a logging gap.
+
+The timestamps explained the rest. The workstation's own computer account
 (`DESKTOP-BN86O9N$`) first received a ticket at 22:14:43, *after* the failed
-login-screen attempts. The workstation had just booted and was not yet talking
-to the domain, so those attempts were handled locally and never reached DC01.
+login-screen attempts. The workstation had just booted and wasn't talking to
+the domain yet, so those attempts were handled locally and never reached DC01.
 
-**Not determined:** why the local check reported "incorrect" rather than "no
-logon servers available." It did not affect the IAM review, so I recorded it
-rather than guessing.
+What I couldn't work out is why the local check said "incorrect" instead of
+"no logon servers available." It didn't affect the IAM review, so it's
+recorded as **unresolved** rather than guessed at.
 
-**Note:** All failed Administrator attempts in this window were
-analyst-generated. With the new lockout policy, five such failures now lock
-the account for 15 minutes.
+Every failed Administrator attempt in this window was me. Under the new
+lockout policy, five failures like that now lock the account for 15 minutes.
 
 ## 9.4 The "Suggested Value Changes" Popup Would Not Reappear
 
-**Symptom:** After setting the lockout threshold to 5, changing the value back
-and forth did not bring back the popup that sets the duration and reset
-window.
-
-**Root cause:** The popup appears only once, when the threshold first goes
-from Not Defined to defined. It had already appeared and been accepted.
-
-**Fix:** Set Account lockout duration and Reset account lockout counter after
-directly to 15 minutes.
+After setting the lockout threshold to 5, I tried changing the value back and
+forth to bring back the popup that sets the duration and reset window. It
+never came back. That popup only appears once, when the threshold first goes
+from Not Defined to defined, and it had already appeared and been accepted.
+Setting Account lockout duration and Reset account lockout counter after
+directly to 15 minutes did the job.
 
 ## 9.5 Hypotheses That Were Ruled Out
 
-Part of this phase was discarding explanations that did not survive the
-evidence:
-
-- **"The removed member was garbage-collected."** Wrong: the tombstone
-  lifetime (180 days) far exceeds the eight days since Phase 10.
-- **"DC01 was rolled back to a snapshot."** Wrong: no earlier DC01 snapshot
-  existed.
-- **"Clock skew would show as a 4771 with code `0x25`."** Wrong for this lab:
-  Phase 10's own evidence showed skew produced no DC event at all.
-
-Checking a hypothesis against the lab's own earlier evidence caught the third
-one before it caused a wrong conclusion.
+A fair amount of this phase was throwing out explanations that didn't survive
+the evidence. The idea that the removed `IT Admins` member had been
+garbage-collected fell apart on the numbers: the 180-day tombstone lifetime is
+far longer than the eight days since Phase 10. The idea that DC01 had been
+rolled back to a snapshot failed because no earlier DC01 snapshot existed. And
+my assumption that clock skew would show up as a 4771 with code `0x25` was
+wrong for this lab, since Phase 10's own evidence showed skew produced no DC
+event at all. Checking that last one against the lab's earlier evidence is
+what caught it before it led to a wrong conclusion.
 
 ---
 
 # 10. Carried-Forward Items
 
-Phase 12 listed inputs for this phase. Their status after Phase 13:
+Phase 12 listed inputs for this phase. Here's where they stand after Phase 13:
 
 | Phase 12 input | Status |
 |---|---|
@@ -709,60 +709,62 @@ Phase 12 listed inputs for this phase. Their status after Phase 13:
 | Logging gaps (Sysmon Event 7/10, TaskCache, file delete) | Open; not in this guide's scope |
 | Splunk forwarder bookmark defect | Open; tracked remediation item |
 
-New open items:
-
-- DC01 evaluation grace period ends around Oct 9; `slmgr /rearm` and reboot
-  at the start of the next session if needed.
-- Phase 10 `IT Admins` discrepancy: check the 4728 group SID in Splunk.
-- Production design items: named admin accounts, LAPS, AES-only service
-  accounts, gMSAs.
+Three new items came out of this phase. DC01's evaluation grace period ends
+around Oct 9, so the next session should start with `slmgr /rearm` and a
+reboot if needed. The Phase 10 `IT Admins` discrepancy still needs the 4728
+group SID checked in Splunk. And the production design work (named admin
+accounts, LAPS, AES-only service accounts, gMSAs) is still ahead.
 
 ---
 
 # 11. Skills Demonstrated
 
-- Active Directory account, privilege, and policy review with PowerShell.
-- Recursive privileged-group enumeration with error-safe output.
-- Kerberos exposure review: pre-authentication, SPNs, RC4 encryption.
-- Sign-in data interpretation: `lastLogon` vs `lastLogonTimestamp`.
-- AD replication metadata (`Get-ADReplicationAttributeMetadata`) for change
-  history.
-- Group Policy: identifying the authoritative source of the domain password
-  policy and editing the Default Domain Policy GPO.
-- Two-layer validation: effective setting and policy source.
-- UAC flag interpretation (`0x200`, `0x202`, `0x400200`).
-- Endpoint local administrator review and least-privilege remediation.
-- Kerberos logon troubleshooting with DC-side events (4768/4771/4776), time
-  offset, and port checks.
-- Risk rating, change-control judgment, rollback planning.
-- Evidence-safe documentation, including unresolved items.
+Most of this phase was Active Directory review in PowerShell: accounts,
+privileges, and policy, including recursive privileged-group enumeration that
+fails loudly instead of looking empty. On the Kerberos side it covered
+pre-authentication, SPNs, and RC4 encryption exposure, and on the sign-in side
+the difference between `lastLogon` and `lastLogonTimestamp`. AD replication
+metadata (`Get-ADReplicationAttributeMetadata`) became a way to read change
+history directly.
+
+The Group Policy work was about finding the authoritative source of the domain
+password policy, editing the Default Domain Policy GPO, and validating at two
+layers, the effective setting and the policy source. Reading UAC flags
+(`0x200`, `0x202`, `0x400200`) made the account changes provable. On the
+endpoint, it was a local administrator review and a least-privilege fix that
+didn't cost admin access.
+
+The logon problem added Kerberos troubleshooting with DC-side events
+(4768/4771/4776), time offsets, and port checks. Around all of it sat risk
+rating, change-control judgment, rollback planning, and documentation that
+keeps unresolved items marked as unresolved.
 
 ---
 
 # 12. Interview-Ready Summary
 
-> In Phase 13, I performed an IAM and hardening review of my Active Directory
-> lab. I collected the live state of every domain account, privileged group,
+> Phase 13 was an IAM and hardening review of my Active Directory lab. I
+> pulled the live state of every domain account, privileged group,
 > service-account setting, the password and lockout policy, and local
-> administrator membership on a domain-joined workstation, and produced 11
-> rated findings.
+> administrator membership on a domain-joined workstation, and ended up with
+> 11 rated findings.
 >
-> I fixed the safe items with a before-and-after check for each: I removed
-> non-expiring passwords from two service accounts and a standard user,
-> re-enabled Kerberos pre-authentication on an AS-REP-roastable account,
-> disabled a stale test account, raised the minimum password length to 12,
-> enabled a five-attempt lockout, and removed an unnecessary local admin.
+> The safe ones I fixed, each with a before-and-after check. Two service
+> accounts and a standard user lost their non-expiring passwords, an
+> AS-REP-roastable account got Kerberos pre-authentication back, a stale test
+> account was disabled, the minimum password length went to 12, a five-attempt
+> lockout was turned on, and an unnecessary local admin was removed.
 >
 > One detail I'm glad I checked: the password policy was also defined in the
 > Default Domain Policy GPO, so changing it directly with PowerShell would have
-> passed validation and then silently reverted. I made the change in the GPO
+> passed validation and then quietly reverted. I made the change in the GPO
 > and validated both the effective policy and the GPO source.
 >
-> For access-sensitive findings - the built-in Administrator being the only
+> The access-sensitive findings, like the built-in Administrator being the only
 > privileged account, Domain Admins on workstations, and service accounts with
-> unknown owners - I documented the risk and the production remediation
-> instead of making a change without ownership review, alternate access, and
-> rollback.
+> no known owner, I documented with the risk and the production fix. Changing
+> those without ownership review, alternate access, and a rollback plan would
+> have been the wrong call.
 
 ---
 
@@ -770,19 +772,15 @@ New open items:
 
 Phase 13 is complete.
 
-I can now:
-
-- Review AD accounts, privileged groups, and Kerberos-related settings and
-  rate the risk.
-- Interpret `lastLogon`, `lastLogonTimestamp`, `AdminCount`, and UAC values
-  correctly.
-- Find where a domain setting is really controlled and change it there.
-- Validate a change at the effective layer and at its source.
-- Apply least privilege on an endpoint without losing administrative access.
-- Separate safe fixes from changes that need ownership, approval, and
-  rollback.
-- Document discrepancies and unresolved questions with the evidence needed to
-  close them.
+Coming out of it, I can review AD accounts, privileged groups, and
+Kerberos-related settings and rate the risk, and read `lastLogon`,
+`lastLogonTimestamp`, `AdminCount`, and UAC values correctly. More
+importantly, I know to find where a domain setting is really controlled,
+change it there, and validate it both at the effective layer and at its
+source. I can apply least privilege on an endpoint without locking myself out,
+tell safe fixes apart from changes that need ownership, approval, and
+rollback, and document discrepancies and open questions with the evidence it
+would take to close them.
 
 Snapshots: `Phase13-Pre-IAM-Review` (pre-change rollback point) on DC01 and
 windows10victim; `Phase13-IAM-Hardening-Complete` (post-change) as the
@@ -793,9 +791,8 @@ closeout step.
 **Practice Checkpoint 01 and Capstone 02 - Endpoint and Identity
 Investigation**
 
-- Complete unfamiliar external cases (LetsDefend or CyberDefenders).
-- Triage a mixed queue of 10 alerts from earlier phases.
-- Document incomplete-evidence decisions - the Phase 10 `IT Admins` note is a
-  ready example.
-- Apply asset context to severity.
-- Complete the Endpoint and Identity Investigation capstone.
+Next up is working unfamiliar external cases (LetsDefend or CyberDefenders)
+and triaging a mixed queue of 10 alerts from earlier phases. Some of those
+need incomplete-evidence decisions, and the Phase 10 `IT Admins` note is a
+ready-made example. Severity will need asset context applied. After that comes
+the Endpoint and Identity Investigation capstone.
