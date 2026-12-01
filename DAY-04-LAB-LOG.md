@@ -7,9 +7,16 @@
 
 ## Purpose
 
-Phases 1–3 built the lab's telemetry foundation — Elastic SIEM, Suricata IDS, and Wazuh XDR all installed and validated. Phase 4 shifted from infrastructure work to actually reading the logs a SOC L1 analyst lives in day to day: Windows/Sysmon endpoint events, Windows Security/System events, Linux authentication and service logs, and network/IDS telemetry.
+Phases 1–3 were infrastructure: Elastic SIEM, Suricata IDS, and Wazuh XDR, all
+installed and validated. This phase was about actually reading the logs a SOC
+L1 analyst lives in every day: Windows/Sysmon endpoint events, Windows Security
+and System events, Linux authentication and service logs, and network/IDS
+telemetry.
 
-The goal wasn't just to run queries, but to build a personal reference for each log type — what field names actually exist in *this* environment (not just what's assumed from documentation), what normal baseline activity looks like, and how to tell routine system noise from something worth escalating.
+Running queries wasn't the point. The point was building my own reference for
+each log type: which field names actually exist in *this* environment (not just
+what documentation says should exist), what normal baseline activity looks
+like, and how to tell routine system noise from something worth escalating.
 
 ```text
 Windows 10 Victim VM -> Sysmon / Windows Event Logs -> Elastic Agent -> Elasticsearch -> Kibana Discover
@@ -20,25 +27,38 @@ Ubuntu SIEM VM -> Suricata IDS -> fast.log / eve.json
 
 ## Lab Environment Used
 
-- **Ubuntu-SIEM** — host-only IP `192.168.56.112` (confirmed via `ip a` after a VM restart caused DHCP to reassign it — see Troubleshooting below). Hosts Elasticsearch, Kibana, Fleet Server, and Suricata.
-- **windows10victim** — host-only IP `192.168.56.114`. Sysmon (SwiftOnSecurity config) + Elastic Agent enrolled through Fleet.
-- **wazuh-server** — powered off for the duration of this phase to conserve host resources; not needed for log-reading work.
-- **Main analysis interface** — Kibana Discover, data view `logs-*`, time ranges Last 24 hours and full history (used specifically to distinguish "nothing recent" from "nothing ever collected").
+| System | Detail |
+|---|---|
+| **Ubuntu-SIEM** | Host-only IP `192.168.56.112` (confirmed via `ip a` after a VM restart caused DHCP to reassign it — see Troubleshooting below). Hosts Elasticsearch, Kibana, Fleet Server, and Suricata |
+| **windows10victim** | Host-only IP `192.168.56.114`. Sysmon (SwiftOnSecurity config) + Elastic Agent enrolled through Fleet |
+| **wazuh-server** | Powered off for the duration of this phase to conserve host resources; not needed for log-reading work |
+| **Main analysis interface** | Kibana Discover, data view `logs-*`, time ranges Last 24 hours and full history (used specifically to distinguish "nothing recent" from "nothing ever collected") |
 
 ---
 
 ## Key Discovery: This Environment Normalizes to ECS, Not Raw Sysmon Field Names
 
-Before working through individual event types, the first real finding of this phase was methodological: the raw Sysmon field names expected from documentation (`winlog.event_data.Image`, `.CommandLine`, `.ParentImage`, `.User`) don't exist in this deployment's field list at all.
+The first real finding came before any individual event type, and it was about
+method. The raw Sysmon field names documentation leads you to expect
+(`winlog.event_data.Image`, `.CommandLine`, `.ParentImage`, `.User`) don't exist
+anywhere in this deployment's field list.
 
-Rather than assume the fields were missing or broken, I expanded a raw document into its JSON view and found the actual schema: this Elastic Agent/Windows integration version fully normalizes process telemetry into standard ECS fields instead:
+Instead of assuming the fields were missing or broken, I expanded a raw
+document into its JSON view to see the real schema. This Elastic Agent/Windows
+integration version fully normalizes process telemetry into standard ECS
+fields:
 
-- `process.executable` / `process.name` (in place of `Image`)
-- `process.command_line` (in place of `CommandLine`)
-- `process.parent.executable` / `process.parent.args` (in place of `ParentImage` / `ParentCommandLine`)
-- `user.name` (in place of `User`)
+| ECS field | Replaces raw Sysmon field |
+|---|---|
+| `process.executable` / `process.name` | `Image` |
+| `process.command_line` | `CommandLine` |
+| `process.parent.executable` / `process.parent.args` | `ParentImage` / `ParentCommandLine` |
+| `user.name` | `User` |
 
-This is actually a better outcome than expected — it means ECS enrichment is working correctly rather than leaving fields blank — but it meant every event type going forward needed its field names verified against a real document before building queries or columns, rather than assumed from memory.
+That's actually better than expected, because it means ECS enrichment is working
+instead of leaving fields blank. But it also meant every event type from then on
+needed its field names checked against a real document before any query or
+column was built, instead of being taken from memory.
 
 ---
 
@@ -46,49 +66,140 @@ This is actually a better outcome than expected — it means ECS enrichment is w
 
 ### Sysmon Endpoint Telemetry
 
-**Event ID 1 — Process Creation.** Query: `winlog.channel : "Microsoft-Windows-Sysmon/Operational" and event.code : "1"`. Columns: `process.executable`, `process.name`, `process.command_line`, `process.parent.executable`, `process.parent.args`, `user.name`, `host.name`. Baseline was dominated by `svchost.exe` spawning `TiWorker.exe`/`TrustedInstaller.exe`/`taskhostw.exe` (normal Windows servicing) and `services.exe` → `TrustedInstaller.exe`. The one row that stood out from the SYSTEM-owned noise: `explorer.exe` → `mmc.exe` under `user.name : Nikola` — a genuine user-driven action, distinguishable from OS noise specifically because of the account column.
+**Event ID 1 — Process Creation.** Query:
+`winlog.channel : "Microsoft-Windows-Sysmon/Operational" and event.code : "1"`.
+Columns: `process.executable`, `process.name`, `process.command_line`,
+`process.parent.executable`, `process.parent.args`, `user.name`, `host.name`.
+The baseline was dominated by `svchost.exe` spawning
+`TiWorker.exe`/`TrustedInstaller.exe`/`taskhostw.exe` (normal Windows
+servicing) and `services.exe` → `TrustedInstaller.exe`. One row stood out from
+the SYSTEM-owned noise: `explorer.exe` → `mmc.exe` under `user.name : Nikola`.
+That's a genuine user-driven action, and the account column is the only thing
+that separates it from OS noise.
 
-**net.exe / net1.exe drill-down.** An initial wildcard search on `process.command_line : *net*` returned mostly false matches (`netsvcs`, other unrelated substrings) — corrected by searching `process.name : "net.exe" or process.name : "net1.exe"` directly. Result: six `net user` invocations, all under `user.name : SYSTEM`, with `process.parent.executable` pointing to `C:\Program Files (x86)\ossec-agent\wazuh-agent.exe` — the Wazuh agent's own Syscollector module periodically enumerating local accounts for inventory, not an attacker. Same command (`net user`) that would be a red flag from an interactive user session turned out to be benign automated monitoring — the parent process and account context were what made the call, not the command text.
+**net.exe / net1.exe drill-down.** A first wildcard search on
+`process.command_line : *net*` returned mostly false matches (`netsvcs` and
+other unrelated substrings). Searching
+`process.name : "net.exe" or process.name : "net1.exe"` directly fixed that,
+and turned up six `net user` runs, all under `user.name : SYSTEM`, with
+`process.parent.executable` pointing to
+`C:\Program Files (x86)\ossec-agent\wazuh-agent.exe`. That's the Wazuh agent's
+own Syscollector module periodically listing local accounts for inventory, not
+an attacker. The same `net user` command would be a red flag from an
+interactive user session. Here it was benign automated monitoring, and it was
+the parent process and account, not the command text, that settled it.
 
-**Event ID 11 — File Created.** Query: `event.code : "11"`. As expected from the Sysmon schema, `process.command_line` and `process.parent.executable` returned `(null)` on every row — this event type never carries that data, not a mapping failure. Volume was dominated by `mousocoreworker.exe` writing to `C:\Windows\SoftwareDistribution\Download\...` (Windows Update's orchestrator). Manually checked `Temp`, `Public`, and `AppData` paths specifically, since those are the locations most likely to show a malicious drop — found nothing unusual.
+**Event ID 11 — File Created.** Query: `event.code : "11"`. As the Sysmon
+schema predicts, `process.command_line` and `process.parent.executable` were
+`(null)` on every row. This event type never carries that data, so it isn't a
+mapping failure. Most of the volume was `mousocoreworker.exe` (Windows Update's
+orchestrator) writing to `C:\Windows\SoftwareDistribution\Download\...`. I also
+checked the `Temp`, `Public`, and `AppData` paths by hand, since those are the
+likeliest places for a malicious drop, and found nothing unusual.
 
-**Event ID 3 — Network Connection.** Query: `event.code : "3"`, columns extended with `destination.ip` / `destination.port`. Only 26 hits in 24 hours (network events are far rarer than process/file events) — all `OneDrive.exe` / `OneDrive.Sync.Service.exe` / `OneDriveStandaloneUpdater.exe` under `Nikola`, almost entirely port 443 to various Microsoft cloud IPs. One outlier row used port 80 instead of 443 to a Microsoft-owned IP — noted as the kind of "breaks the pattern" detail worth a second look in a real investigation, even though it resolved to a known-benign Microsoft telemetry endpoint here.
+**Event ID 3 — Network Connection.** Query: `event.code : "3"`, with
+`destination.ip` / `destination.port` added as columns. Only 26 hits came back
+in 24 hours, since network events are far rarer than process or file events.
+All of them were `OneDrive.exe` / `OneDrive.Sync.Service.exe` /
+`OneDriveStandaloneUpdater.exe` under `Nikola`, almost all on port 443 to
+various Microsoft cloud IPs. One row used port 80 instead of 443 to a
+Microsoft-owned IP. That's exactly the kind of "breaks the pattern" detail worth
+a second look in a real investigation, even though here it resolved to a
+known-benign Microsoft telemetry endpoint.
 
-**Event ID 22 — DNS Query.** Query: `event.code : "22"`, column `dns.question.name`. All resolved domains were Microsoft's own infrastructure (`ecs.office.com`, `outlook.office.com`, `m365.cloud.microsoft`, `oneclient.sfx.ms`, `default.exp-tas.com`). Two rows queried the machine's own hostname (`DESKTOP-BN86O9N`) — internal WMI/telemetry name resolution, not an actual external DNS lookup.
+**Event ID 22 — DNS Query.** Query: `event.code : "22"`, column
+`dns.question.name`. Every resolved domain was Microsoft's own infrastructure
+(`ecs.office.com`, `outlook.office.com`, `m365.cloud.microsoft`,
+`oneclient.sfx.ms`, `default.exp-tas.com`). Two rows queried the machine's own
+hostname (`DESKTOP-BN86O9N`), which is internal WMI/telemetry name resolution,
+not a real external DNS lookup.
 
 ### Windows Security and System Events
 
-**Event ID 4624 — Successful Logon.** Initial query (`event.code : "4624"`) returned 127 hits, entirely `winlog.logon.type : "Service"` under SYSTEM — Windows service startups, not human logons. Refining with `and not winlog.logon.type : "Service"` cut this to 7 rows: `DWM-1`/`UMFD-0`/`UMFD-1` (Windows' own auto-generated per-session virtual accounts, not real users) tied to boot-time processes, plus two genuine `Interactive` logons for `Nikola` via `svchost.exe` from loopback (`127.0.0.1`) — the actual console login for this session.
+**Event ID 4624 — Successful Logon.** The first query (`event.code : "4624"`)
+returned 127 hits, every one `winlog.logon.type : "Service"` under SYSTEM:
+Windows service startups, not human logons. Adding
+`and not winlog.logon.type : "Service"` cut it to 7 rows. Some were
+`DWM-1`/`UMFD-0`/`UMFD-1`, Windows' own auto-generated per-session virtual
+accounts tied to boot-time processes, not real users. The other two were
+genuine `Interactive` logons for `Nikola` via `svchost.exe` from loopback
+(`127.0.0.1`), which was the actual console login for this session.
 
-**Event ID 4625 — Failed Logon.** Empty. Confirmed as a valid, expected finding (no bad-credential attempts in this window), not a broken query — an empty result here is itself the correct baseline to have on record before ever needing to recognize a real brute-force/spray pattern.
+**Event ID 4625 — Failed Logon.** Empty. That's a valid, expected finding (no
+bad-credential attempts in this window), not a broken query. An empty result
+here is exactly the baseline worth having on record before ever needing to
+spot a real brute-force or spray pattern.
 
-**Event ID 4672 — Special Privileges Assigned.** 129 hits across two result pages, all `SYSTEM` / `LOCAL SERVICE` / `NETWORK SERVICE` / `DWM-1` — no real named account anywhere in the set, including `Nikola`, despite that account having logged in interactively in the 4624 check above. This is expected under Windows' UAC split-token model: a standard interactive logon only issues a standard token, and 4672 only fires when an application is actually run elevated, not simply on logon.
+**Event ID 4672 — Special Privileges Assigned.** 129 hits over two result pages,
+all `SYSTEM` / `LOCAL SERVICE` / `NETWORK SERVICE` / `DWM-1`. No real named
+account appeared anywhere, including `Nikola`, even though that account had
+logged in interactively in the 4624 check. That's expected under Windows' UAC
+split-token model: a standard interactive logon only gets a standard token, and
+4672 only fires when something is actually run elevated, not just at logon.
 
-**Event IDs 4720, 4732, 4726, 4740** (Account Created / Added to Group / Deleted / Locked Out) and **System Event ID 7045** (New Service Installed) — all queried and confirmed empty, consistent with no account-management or service-installation activity occurring during the review window.
+**Event IDs 4720, 4732, 4726, 4740** (Account Created / Added to Group /
+Deleted / Locked Out) and **System Event ID 7045** (New Service Installed) were
+all queried and came back empty, consistent with no account-management or
+service-installation activity during the review window.
 
-**Sysmon Event IDs 7 and 10 — a config limitation, not a broken pipeline.** Event ID 7 (Image/DLL Load) returned zero results even when the time range was expanded to the full history, which ruled out "just quiet right now" and pointed to a collection-level cause: the SwiftOnSecurity Sysmon configuration disables ImageLoad monitoring by default because of its extreme volume. The same verification method was applied to Event ID 10 (Process Access, the LSASS-access/credential-dumping check) — testing the bare `event.code : "10"` query with no filters first, before assuming a field-name mismatch — and it also came back empty across all time, confirming ProcessAccess monitoring is disabled in this config as well. Both are documented as known visibility gaps rather than "nothing found."
+**Sysmon Event IDs 7 and 10 — a config limitation, not a broken pipeline.**
+Event ID 7 (Image/DLL Load) returned zero results even with the time range
+opened to the full history. That ruled out "just quiet right now" and pointed
+to a collection-level cause: the SwiftOnSecurity Sysmon configuration disables
+ImageLoad monitoring by default because of its extreme volume. Event ID 10
+(Process Access, the LSASS-access/credential-dumping check) got the same
+treatment, starting with the bare `event.code : "10"` query and no filters
+before assuming any field-name mismatch. It was also empty across all time,
+which confirms ProcessAccess monitoring is disabled in this config too. Both
+are documented as known visibility gaps, not as "nothing found."
 
 ### Registry Monitoring — Sysmon Event ID 13
 
-Baseline query (`event.code : "13"`) returned 1,652 hits. Field verification (searching "registry" in the field list) surfaced `registry.path` as the ECS equivalent of the expected `TargetObject` field. Baseline activity included `lsass.exe` writing to its own LSA configuration keys (`HKLM\...\Control\Lsa\ProductType`, `LsaCfgFlags`) — normal self-configuration by the security subsystem, distinct in meaning from anything that would *access* LSASS externally.
+The baseline query (`event.code : "13"`) returned 1,652 hits. Searching
+"registry" in the field list turned up `registry.path` as the ECS equivalent of
+the expected `TargetObject` field. Part of the baseline was `lsass.exe` writing
+to its own LSA configuration keys (`HKLM\...\Control\Lsa\ProductType`,
+`LsaCfgFlags`). That's the security subsystem configuring itself, which means
+something quite different from anything *accessing* LSASS from outside.
 
-A targeted follow-up query scoped `registry.path` to the classic persistence locations (`*\Run\*`, `*\RunOnce\*`, `*\Services\*`) and returned 57 hits — all attributable to known, legitimate executables: `UCPDMgr.exe` (Windows User Choice Protection Driver), the Edge WebView2 updater's `setup.exe`, `WMIADAP.EXE` (WMI Performance Adapter re-registering its service keys), and `OneDriveSetup.exe` under `Nikola`'s profile registering its own auto-start entry. The last one is a useful example for future reference: the *technique* (a Run-key registry write) is identical to what malware persistence would look like, but the *executable identity and install path* are what confirm legitimacy — the mechanism alone isn't enough to judge intent.
+A targeted follow-up scoped `registry.path` to the classic persistence
+locations (`*\Run\*`, `*\RunOnce\*`, `*\Services\*`) and returned 57 hits, all
+from known, legitimate executables: `UCPDMgr.exe` (Windows User Choice
+Protection Driver), the Edge WebView2 updater's `setup.exe`, `WMIADAP.EXE` (WMI
+Performance Adapter re-registering its service keys), and `OneDriveSetup.exe`
+under `Nikola`'s profile registering its own auto-start entry. That last one is
+worth remembering. The *technique*, a Run-key registry write, is identical to
+what malware persistence looks like; it's the *executable identity and install
+path* that confirm it's legitimate. The mechanism alone can't tell you intent.
 
 ### Linux Host Logs (Ubuntu-SIEM)
 
-**SSH authentication** (`sudo grep sshd /var/log/auth.log | tail -n 30`) showed `sshd` restarting after the VM's reboot, followed by a single successful password login for `nikola` from `192.168.56.1` — the VirtualBox host-only gateway address, i.e. the physical host machine, not an external source.
+**SSH authentication**
+(`sudo grep sshd /var/log/auth.log | tail -n 30`) showed `sshd` restarting
+after the VM's reboot, then a single successful password login for `nikola`
+from `192.168.56.1`. That's the VirtualBox host-only gateway address, meaning the
+physical host machine, not an external source.
 
-**sudo usage** (`sudo grep sudo /var/log/auth.log | tail -n 30`) showed exactly two sudo sessions, both self-referential: the `grep sshd` command from the prior check, and the `grep sudo` command capturing its own invocation. No unexpected users or commands.
+**sudo usage** (`sudo grep sudo /var/log/auth.log | tail -n 30`) showed exactly
+two sudo sessions, and both were my own checks: the `grep sshd` command from the
+previous step, and the `grep sudo` command catching its own invocation. No
+unexpected users or commands.
 
-**Service health via journalctl**, run across `ssh`, `elasticsearch`, and `kibana` specifically because the VM had just rebooted (confirming a service "loaded once" isn't the same as confirming it survives a restart cleanly):
+**Service health via journalctl** covered `ssh`, `elasticsearch`, and `kibana`.
+I ran it specifically because the VM had just rebooted, and a service that
+"loaded once" isn't the same as one that survives a restart cleanly.
 
-- `ssh` — clean start-and-login pattern repeated consistently across every boot going back over two weeks of lab use.
-- `elasticsearch` — started successfully on every boot including the most recent one. The `WARNING: sun.misc.Unsafe...` and `WARNING: Unknown module: org.apache.arrow...` lines look concerning but are standard JVM deprecation notices from Elasticsearch's startup process, not errors.
-- `kibana` — actively healthy: Fleet reporting 2/2 agents healthy, content sync tasks running every minute. One notable line, a burst of `WARN: Unable to parse panelsJSON for telemetry collection` — identified as a known low-severity Kibana quirk where a saved dashboard object has a panel definition that breaks internal telemetry-stats parsing specifically, with no effect on Discover, alerting, or actual data. Flagged and explained rather than either ignored or over-escalated.
+| Service | Result |
+|---|---|
+| `ssh` | Clean start-and-login pattern repeated consistently across every boot going back over two weeks of lab use |
+| `elasticsearch` | Started successfully on every boot including the most recent one. The `WARNING: sun.misc.Unsafe...` and `WARNING: Unknown module: org.apache.arrow...` lines look concerning but are standard JVM deprecation notices from Elasticsearch's startup process, not errors |
+| `kibana` | Actively healthy: Fleet reporting 2/2 agents healthy, content sync tasks running every minute. One notable line, a burst of `WARN: Unable to parse panelsJSON for telemetry collection` — identified as a known low-severity Kibana quirk where a saved dashboard object has a panel definition that breaks internal telemetry-stats parsing specifically, with no effect on Discover, alerting, or actual data. Flagged and explained rather than either ignored or over-escalated |
 
 ### Network and IDS — Suricata
 
-Confirmed the Suricata log files (`eve.json`, `stats.log`, `fast.log`) were actively updating (timestamps within minutes of the check), ruling out a stalled service. `fast.log` contained two alerts:
+The Suricata log files (`eve.json`, `stats.log`, `fast.log`) were actively
+updating, with timestamps within minutes of the check, which ruled out a
+stalled service. `fast.log` held two alerts:
 
 ```text
 SURICATA Applayer Mismatch protocol both directions
@@ -97,7 +208,14 @@ SURICATA Applayer Mismatch protocol both directions
 192.168.56.1:51164 -> 192.168.56.112:5601
 ```
 
-Broken down by field: source IP is the host machine, destination is this VM's Kibana port, rule SID `2260000`, Priority 3 (Suricata's lowest/informational severity tier). This is a well-documented, generally benign Suricata signature that fires when its protocol auto-detection gets confused by Kibana's plain-HTTP traffic pattern on port 5601 — almost certainly triggered by normal browser sessions loading Kibana during this same lab session, not a real intrusion indicator. Useful confirmation that severity/priority fields matter just as much as the signature name itself when triaging an alert.
+Field by field: the source IP is the host machine, the destination is this VM's
+Kibana port, the rule SID is `2260000`, and Priority 3 is Suricata's lowest,
+informational tier. It's a well-documented, generally benign signature that
+fires when Suricata's protocol auto-detection gets confused by Kibana's
+plain-HTTP traffic on port 5601. Almost certainly, normal browser sessions
+loading Kibana during this same lab session set it off, not a real intrusion.
+It was a useful reminder that the severity/priority fields matter just as much
+as the signature name when triaging an alert.
 
 ---
 
@@ -116,41 +234,83 @@ Broken down by field: source IP is the host machine, destination is this VM's Ki
 
 ## What Phase 4 Proved
 
-- Field names cannot be assumed from documentation or from a previous phase's notes — this environment's ECS normalization meant every event type needed its actual schema confirmed against a raw document before a single query or column was built.
-- An empty result set is a legitimate, useful finding when it's been properly verified (bare query, full time range, no stray filters) — not a failure state to explain away.
-- Some telemetry gaps are configuration decisions, not pipeline failures: Sysmon's SwiftOnSecurity template deliberately omits Image Load and Process Access monitoring by default, which is worth knowing as a real visibility gap for any future credential-dumping or DLL-hijacking investigation in this lab.
-- The same command, process name, or registry-key technique can be either completely benign or a genuine indicator depending entirely on context — parent process, account, and source path did more analytical work in this phase than any single field in isolation.
-- Distinguishing SYSTEM/service-account noise from real user activity was the single most repeated skill across every log type reviewed this phase, from `net user` (Wazuh agent vs. an attacker) to 4624 logons (virtual session accounts vs. an actual person) to 4672 (UAC token behavior).
+Field names can't be assumed, whether from documentation or from an earlier
+phase's notes. Because this environment normalizes to ECS, every event type
+needed its real schema confirmed against a raw document before a single query
+or column was built.
+
+An empty result is a legitimate, useful finding once it's been properly
+verified with a bare query, the full time range, and no stray filters. It isn't
+a failure to explain away. Some telemetry gaps are configuration decisions, not
+pipeline failures, too: the SwiftOnSecurity template deliberately leaves out
+Image Load and Process Access monitoring, which is a real visibility gap worth
+knowing about for any future credential-dumping or DLL-hijacking investigation
+in this lab.
+
+Context decides everything. The same command, process name, or registry
+technique can be completely benign or a genuine indicator, and parent process,
+account, and source path did more analytical work this phase than any single
+field on its own. The most repeated skill across every log type was separating
+SYSTEM and service-account noise from real user activity: `net user` (the Wazuh
+agent, not an attacker), 4624 logons (virtual session accounts, not a person),
+and 4672 (UAC token behavior).
 
 ## Skills Practiced
 
-**SOC Analyst skills:** KQL query construction and refinement (from broad to targeted), raw-document field verification, ECS schema literacy, parent/child process chain analysis, logon-type interpretation, registry persistence technique recognition, IDS alert field/severity triage, cross-referencing account context to separate automated tooling from human activity.
+The SOC analyst side was mostly query and field work: building KQL queries and
+narrowing them from broad to targeted, checking fields against raw documents,
+reading the ECS schema, and analyzing parent/child process chains. On top of
+that came interpreting logon types, recognizing registry persistence
+techniques, triaging IDS alerts by their fields and severity, and using account
+context to separate automated tooling from human activity.
 
-**Security Analyst skills:** root-cause troubleshooting under a "verify before concluding" discipline (bare queries before assuming field-name errors, full time-range checks before assuming pipeline failure), Linux service health verification via `journalctl` across multiple boots, distinguishing benign infrastructure warnings from real service failures, IDS signature/priority interpretation.
+The security analyst side was troubleshooting with a "verify before concluding"
+discipline: running bare queries before assuming field-name errors, and
+checking the full time range before assuming a pipeline failure. It also
+covered checking Linux service health with `journalctl` across multiple boots,
+telling benign infrastructure warnings apart from real service failures, and
+reading IDS signatures and priorities.
 
 ---
 
 ## Checklist
 
-- [x] Sysmon Event ID 1 (Process Creation) reviewed, ECS field mapping confirmed
-- [x] net.exe / net1.exe account-enumeration activity reviewed and attributed
-- [x] Sysmon Event ID 11 (File Created) reviewed
-- [x] Sysmon Event ID 3 (Network Connection) reviewed
-- [x] Sysmon Event ID 22 (DNS Query) reviewed
-- [x] Windows Security Event IDs 4624, 4625, 4672, 4720, 4732, 4726, 4740 reviewed
-- [x] Windows System Event ID 7045 reviewed
-- [x] Sysmon Event IDs 7 and 10 investigated; confirmed disabled by current Sysmon config, documented as a visibility gap
-- [x] Sysmon Event ID 13 (Registry) reviewed, including a targeted persistence-key search
-- [x] Linux SSH authentication log reviewed
-- [x] Linux sudo usage log reviewed
-- [x] Linux service health confirmed via journalctl (ssh, elasticsearch, kibana)
-- [x] Suricata log files and fast.log alerts reviewed
-- [x] All troubleshooting root-caused and documented
+| Item | Status |
+|---|---|
+| Sysmon Event ID 1 (Process Creation) reviewed, ECS field mapping confirmed | Done |
+| net.exe / net1.exe account-enumeration activity reviewed and attributed | Done |
+| Sysmon Event ID 11 (File Created) reviewed | Done |
+| Sysmon Event ID 3 (Network Connection) reviewed | Done |
+| Sysmon Event ID 22 (DNS Query) reviewed | Done |
+| Windows Security Event IDs 4624, 4625, 4672, 4720, 4732, 4726, 4740 reviewed | Done |
+| Windows System Event ID 7045 reviewed | Done |
+| Sysmon Event IDs 7 and 10 investigated; confirmed disabled by current Sysmon config, documented as a visibility gap | Done |
+| Sysmon Event ID 13 (Registry) reviewed, including a targeted persistence-key search | Done |
+| Linux SSH authentication log reviewed | Done |
+| Linux sudo usage log reviewed | Done |
+| Linux service health confirmed via journalctl (ssh, elasticsearch, kibana) | Done |
+| Suricata log files and fast.log alerts reviewed | Done |
+| All troubleshooting root-caused and documented | Done |
 
 ---
 
 ## Summary
 
-Phase 4 moved the lab from infrastructure-building into actual log interpretation: reading Windows/Sysmon endpoint telemetry, Windows Security and System events, Linux authentication and service logs, and network/IDS alerts, all directly in Kibana Discover and the Ubuntu-SIEM terminal. The most significant finding wasn't any single event — it was discovering that this environment's Elastic Agent version normalizes Sysmon telemetry fully into ECS fields rather than leaving raw Sysmon field names in place, which meant every subsequent query had to be built on verified field names rather than assumptions carried over from documentation or earlier notes.
+This phase moved the lab from building infrastructure to actually reading logs:
+Windows/Sysmon endpoint telemetry, Windows Security and System events, Linux
+authentication and service logs, and network/IDS alerts, all directly in Kibana
+Discover and the Ubuntu-SIEM terminal. The most significant finding wasn't a
+single event. It was discovering that this environment's Elastic Agent version
+normalizes Sysmon telemetry fully into ECS fields instead of keeping raw Sysmon
+field names, so every query afterwards had to be built on verified field names,
+not assumptions carried over from documentation or earlier notes.
 
-Beyond that, the phase produced a working reference for what normal looks like across this lab: SYSTEM/service-account noise dominating most event types, a small number of genuinely user-driven actions distinguishable by account context, two Sysmon event types (Image Load, Process Access) confirmed disabled by the current Sysmon configuration rather than simply quiet, and a real (if low-severity) Suricata IDS alert correctly triaged by its priority field rather than its signature name alone. Every empty result and every "normal" verdict in this log was confirmed through a deliberate check — bare queries, full time ranges, raw JSON inspection — rather than assumed, which is the habit this phase was really built to reinforce.
+Beyond that, the phase produced a working reference for what normal looks like
+in this lab. SYSTEM and service-account noise dominates most event types, and
+the few genuinely user-driven actions stand out by account context. Two Sysmon
+event types (Image Load, Process Access) are disabled by the current
+configuration, not just quiet. And a real, if low-severity, Suricata IDS alert
+was triaged correctly by its priority field instead of its signature name.
+Every empty result and every "normal" verdict in this log was confirmed through
+a deliberate check (bare queries, full time ranges, raw JSON inspection) instead
+of assumed, and that habit is what this phase was really built to reinforce.
