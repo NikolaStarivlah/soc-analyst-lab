@@ -8,12 +8,13 @@
 
 ## Completion Summary
 
-Practice Checkpoint 01 is not a numbered phase. Its purpose, per the roadmap, is
-that triage cannot be learned only from alerts I generated myself: Track 3 ends
-with an unfamiliar external case, a mixed queue of alerts from earlier phases,
-two incomplete-evidence decisions, and severity tied to asset criticality.
+This checkpoint isn't a numbered phase. The roadmap puts it here for one
+reason: triage can't be learned only from alerts I generated myself. So Track 3
+ends with an unfamiliar external case, a mixed queue of alerts from earlier
+phases, two incomplete-evidence decisions, and severity tied to asset
+criticality.
 
-I completed all four parts:
+All four parts got done:
 
 1. **External rep:** an unfamiliar CyberDefenders threat-hunting lab
    (PaloAltoRCE - UTA0218, CVE-2024-3400) investigated in ELK without
@@ -26,12 +27,12 @@ I completed all four parts:
 4. **Asset context:** every host given a business role and criticality, and
    every severity call referenced it.
 
-One deviation is recorded honestly: the guide allows "2 LetsDefend cases or 1
+One deviation needs recording. The roadmap allows "2 LetsDefend cases or 1
 CyberDefenders lab." LetsDefend's alert queue turned out to be paid-only, and
 the CyberDefenders trial access expired after 2 of the lab's 6 questions were
-answered. The core intrusion was fully investigated and documented; the
+answered. The core intrusion was fully investigated and documented, but the
 remaining lab questions (persistence creation command, exfiltration) are
-recorded as open items rather than claimed.
+recorded as open items, not claimed.
 
 ### Final Deliverables
 
@@ -62,8 +63,8 @@ Work an unfamiliar case without knowing the answer
 
 # 2. Choosing the External Rep
 
-The platform choice took several attempts. Each rejection is documented because
-the reasons apply to future external practice.
+Picking a platform took several tries. Each rejection is written down because
+the reasons apply to future external practice too.
 
 | Option tried | Outcome | Reason |
 |---|---|---|
@@ -72,9 +73,10 @@ the reasons apply to future external practice.
 | CyberDefenders SpottedInTheWild | Rejected | Download-only, ~8 new forensic tools, live malicious scripts in the evidence. Opening it on `windows10victim` would pollute Elastic/Wazuh/Splunk telemetry. Bookmarked for Phase 20 |
 | **CyberDefenders PaloAltoRCE - UTA0218** | **Selected** | Trial cloud lab: browser ELK, nothing installed in the home lab, firewall/network evidence, 6 questions |
 
-**Lesson:** for an external rep, check access type (cloud vs downloadable),
-tooling, and licensing before reading the questions. A download-only malware
-lab does not belong on a monitored lab endpoint.
+The takeaway: for an external rep, check the access type (cloud vs
+downloadable), the tooling, and the licensing before even reading the
+questions. A download-only malware lab has no business on a monitored lab
+endpoint.
 
 ---
 
@@ -82,27 +84,30 @@ lab does not belong on a monitored lab endpoint.
 
 ## 3.1 Scenario and Case Question
 
-A newly disclosed critical PAN-OS vulnerability (CVE-2024-3400). Case question:
-**are any of the organization's systems impacted?**
+The setup was a newly disclosed critical PAN-OS vulnerability (CVE-2024-3400),
+and the case question was simple: **are any of the organization's systems
+impacted?**
 
-Vendor advisory research (allowed; walkthroughs were not):
+Researching the vendor advisory was allowed (walkthroughs weren't), and it
+gave three things to work with:
 
-- Vulnerable: PAN-OS 10.2 / 11.0 / 11.1 with GlobalProtect gateway or portal.
-- Impact: unauthenticated command injection leading to root code execution.
-- Indicator: `failed to unmarshal session(...)` in `gpsvc.log` where the value
-  is a file path or shell command instead of a GUID.
+| Advisory item | Detail |
+|---|---|
+| Vulnerable | PAN-OS 10.2 / 11.0 / 11.1 with GlobalProtect gateway or portal |
+| Impact | Unauthenticated command injection leading to root code execution |
+| Indicator | `failed to unmarshal session(...)` in `gpsvc.log` where the value is a file path or shell command instead of a GUID |
 
 ## 3.2 Evidence Inventory
 
-Before hunting, I inventoried the data in Kibana Lens (`log.file.path.keyword`).
+Before hunting anything, I inventoried the data in Kibana Lens
+(`log.file.path.keyword`):
 
-- **Scope: two firewalls** - `palo_alto2` and `palo_alto3`.
-- **Sources:** PAN SSL-VPN access, nginx access/error, syslog, Linux auditd,
-  Linux messages, `nf_conntrack`, and PAN-OS service logs (`gpsvc.log`,
-  `md_out.log`).
-- **Window:** Apr 21-26, 2024; auditd, Linux messages and nginx-error exist only
-  for Apr 26.
-- `host.name ip-172-31-28-17` is the log collector, not a firewall.
+| Item | Detail |
+|---|---|
+| Scope | **Two firewalls** - `palo_alto2` and `palo_alto3` |
+| Sources | PAN SSL-VPN access, nginx access/error, syslog, Linux auditd, Linux messages, `nf_conntrack`, and PAN-OS service logs (`gpsvc.log`, `md_out.log`) |
+| Window | Apr 21-26, 2024; auditd, Linux messages and nginx-error exist only for Apr 26 |
+| Not a firewall | `host.name ip-172-31-28-17` is the log collector |
 
 ## 3.3 Key Findings
 
@@ -147,6 +152,8 @@ Before hunting, I inventoried the data in Kibana Lens (`log.file.path.keyword`).
 | 4 - First reverse-shell port | Likely 1337 - not submitted |
 | 5-6 - Exfiltration file / URL | Not investigated (trial access expired) |
 
+These gaps are all still **unresolved**:
+
 | Gap | Status |
 |---|---|
 | How the cron job was created | No auditd coverage of cron files on palo_alto3; non-base64 payloads not checked before access expired |
@@ -157,50 +164,49 @@ Before hunting, I inventoried the data in Kibana Lens (`log.file.path.keyword`).
 
 ## 3.7 Mistakes Caught and Corrected
 
-1. **@timestamp is not event time.** Several sources stored ingestion time in
-   `@timestamp` (Apr 26 ~17:58). The real time was inside the message. Mixed
-   time handling across sources: nginx stored UTC correctly, syslog stored local
-   time with no zone, `gpsvc`/`md_out` stored ingestion time.
-2. **Narrowed scope too early (Q2 first answer wrong).** I searched only
-   palo_alto3's web logs and answered 04:23:31 UTC. Following the hint - search
-   the IOC across all sources, sort by time - found an earlier probe on
-   palo_alto2. Rule: search an IOC everywhere before narrowing to the obvious
-   target.
-3. **Sort silently dropped after a Kibana restart.** "Sort fields" vs
-   "1 field sorted" was the tell; unsorted results looked like a wrong answer.
-4. **Shard failures from a text field.** Aggregating on `log.file.path` failed
-   21 of 23 shards ("Fielddata is disabled"). Fix: use `.keyword`; do not set
-   `fielddata=true`.
-5. **Encoded IOCs do not match plain searches.** Searching `54.162.164.22`
-   missed every payload in `gpsvc.log` because the IP was inside base64.
-6. **Duplicate counting.** Each attempt appears in both `gpsvc.log` and
-   `md_out.log`; 52 hits are ~26 attempts.
-7. **Excel reformatted timestamps.** Copying the timeline out of the workbook
-   turned four values into `4/22/2024 5:20` style, dropping seconds. Ticket
-   values must be checked against the source.
+The biggest trap was time. Several sources stored ingestion time in
+`@timestamp` (Apr 26 ~17:58), and the real event time was inside the message.
+Every source handled time differently: nginx stored UTC correctly, syslog
+stored local time with no zone, and `gpsvc`/`md_out` stored ingestion time. So
+`@timestamp` is not event time, and everything had to be normalized to UTC by
+hand.
+
+My first answer to Q2 was wrong because I narrowed the scope too early. I
+searched only palo_alto3's web logs and answered 04:23:31 UTC. Following the
+hint (search the IOC across all sources, sort by time) turned up an earlier
+probe on palo_alto2. The rule now: search an IOC everywhere before narrowing
+to the obvious target.
+
+Kibana caused a few problems of its own. After a restart, the sort silently
+dropped, and unsorted results looked like a wrong answer; the tell was the
+label reading "Sort fields" instead of "1 field sorted". Aggregating on
+`log.file.path` failed 21 of 23 shards ("Fielddata is disabled"). The fix was
+to use `.keyword`, not to set `fielddata=true`.
+
+Two counting and matching mistakes were easy to make. Searching for
+`54.162.164.22` missed every payload in `gpsvc.log`, because the IP sat inside
+base64, so encoded IOCs don't match plain searches. And each attempt appears in
+both `gpsvc.log` and `md_out.log`, so 52 hits are really ~26 attempts.
+
+Finally, Excel quietly mangled the data. Copying the timeline out of the
+workbook turned four values into `4/22/2024 5:20` style and dropped the
+seconds. Ticket values have to be checked against the source.
 
 ## 3.8 Ticket Summary (Phase 6 Format)
 
-- **Severity:** Critical - confirmed root compromise of an internet-facing
-  perimeter firewall with active attacker-controlled persistence.
-- **Status:** Escalated to Incident Response.
-- **Summary:** External IP 54.162.164.22 performed reconnaissance against
-  palo_alto2 and palo_alto3, then exploited CVE-2024-3400 on palo_alto3 with
-  command-injection payloads, including a bash reverse shell to port 1337. The
-  attacker established root-level cron persistence that downloads and executes
-  a script every minute. palo_alto3 is compromised; palo_alto2 was probed only.
-- **Recommended action:** preserve evidence before changes; isolate palo_alto3
-  with approval/failover; block 54.162.164.22 inbound **and outbound** (stops
-  callbacks and the cron fetch); rebuild and patch PAN-OS; rotate every
-  credential, certificate and key on the device; check palo_alto2 for the
-  indicator and patch; hand open items to IR.
+| Field | Entry |
+|---|---|
+| Severity | **Critical** - confirmed root compromise of an internet-facing perimeter firewall with active attacker-controlled persistence |
+| Status | Escalated to Incident Response |
+| Summary | External IP 54.162.164.22 performed reconnaissance against palo_alto2 and palo_alto3, then exploited CVE-2024-3400 on palo_alto3 with command-injection payloads, including a bash reverse shell to port 1337. The attacker established root-level cron persistence that downloads and executes a script every minute. palo_alto3 is compromised; palo_alto2 was probed only |
+| Recommended action | Preserve evidence before changes; isolate palo_alto3 with approval/failover; block 54.162.164.22 inbound **and outbound** (stops callbacks and the cron fetch); rebuild and patch PAN-OS; rotate every credential, certificate and key on the device; check palo_alto2 for the indicator and patch; hand open items to IR |
 
 ---
 
 # 4. Asset Context
 
-Criticality is what the business loses if the asset is compromised, not what
-activity has been seen on it.
+Criticality means what the business loses if the asset is compromised. It has
+nothing to do with what activity has been seen on it.
 
 | Asset | Business role (assigned) | Criticality | Reason |
 |---|---|---|---|
@@ -210,19 +216,19 @@ activity has been seen on it.
 | splunk-soc | SIEM (Splunk) | **High** | Same reasoning as Ubuntu-SIEM |
 | User mailbox | Finance employee mailbox | **High** | Credential phishing and invoice-fraud target |
 
-**Corrections during the exercise:** my first ratings judged hosts by observed
-activity ("Linux victim Low - only benign activity") and rated the SIEM Low as
-"just a relay." Both were wrong. The Phase 12 Linux cron case also turned out to
-run on `splunk-soc`, so that alert sits on a High-criticality host, not a
+I got this wrong at first. My first ratings judged hosts by the activity seen
+on them ("Linux victim Low - only benign activity") and rated the SIEM Low as
+"just a relay." Both were wrong. It also turned out the Phase 12 Linux cron
+case ran on `splunk-soc`, so that alert sits on a High-criticality host, not a
 generic Linux server.
 
 ---
 
 # 5. Queue Day - 10 Alerts
 
-Method per alert: pull the original evidence, write the first look (host +
-criticality, user, what fired, severity with reason, next check) before
-re-reading the original verdict, then compare.
+Every alert got the same treatment. Pull the original evidence, write the first
+look (host and criticality, user, what fired, severity with a reason, next
+check) before re-reading the original verdict, and only then compare.
 
 | # | Alert | Host | First look | Verdict | vs original |
 |---|---|---|---|---|---|
@@ -239,49 +245,53 @@ re-reading the original verdict, then compare.
 
 ## 5.1 Alert Notes
 
-**#1 Encoded PowerShell.** Two events, not one: EventRecordID 27040
-(2026-09-16 03:01:25 UTC, Medium integrity, cwd `C:\Users\Nikola\`) and 33131
-(17:36:55 UTC, **High** integrity, cwd `C:\Windows\system32` - elevated
-console). Both parented by an interactive `powershell.exe` with no arguments.
-Decoded (Base64 -> UTF-16LE): `Write-Output "Phase9 Encoded PowerShell
-Detection Test"` and `"... Test 2"` - print-only. Severity stays Medium: once
-decoded, the content decides risk; elevation only matters if the command does
-something. Phase 9 documented only 33131.
-*Correction:* my first reason was "executing PowerShell"; the notable technique
-is `-EncodedCommand` (obfuscation). Host criticality raises **priority**, not
-severity by itself. Also noted: `<Security UserID='S-1-5-18'>` is the Sysmon
-service writing the log, not the actor.
+**#1 Encoded PowerShell.** There were two events, not one. EventRecordID 27040
+(2026-09-16 03:01:25 UTC) ran at Medium integrity with cwd `C:\Users\Nikola\`,
+and 33131 (17:36:55 UTC) ran at **High** integrity with cwd
+`C:\Windows\system32`, from an elevated console. Both were parented by an
+interactive `powershell.exe` with no arguments. Decoded (Base64 -> UTF-16LE),
+they were `Write-Output "Phase9 Encoded PowerShell Detection Test"` and
+`"... Test 2"`, print-only. Severity stays Medium, because once a command is
+decoded its content decides the risk, and elevation only matters if the command
+actually does something. Phase 9 had only documented 33131.
+*Correction:* my first reason was "executing PowerShell", but the notable
+technique is `-EncodedCommand` (obfuscation). Host criticality raises
+**priority**, not severity by itself. One more detail worth knowing:
+`<Security UserID='S-1-5-18'>` is the Sysmon service writing the log, not the
+actor.
 
 **#2 Scheduled task.** `NIKOLA\Administrator` (Domain Admin) via PowerShell:
 `/Create /TN \Phase12\UpdaterCheck /TR notepad.exe /SC ONLOGON /F` at 02:48:57
--> `/Query` -> `/Delete` 02:59:28 -> `/Query`. Existed ~10.5 minutes; never ran
-(Phase 12: Last Result 0x41303). High at first look: ONLOGON persistence by a
-Domain Admin on a High-criticality host. Production checks: change approval,
-and why a Domain Admin was used on a workstation (IAM-01).
-*Correction:* my first read called this a failed password attempt; nothing in
+-> `/Query` -> `/Delete` 02:59:28 -> `/Query`. The task existed ~10.5 minutes
+and never ran (Phase 12: Last Result 0x41303). It was High at first look:
+ONLOGON persistence by a Domain Admin on a High-criticality host. In
+production, the checks would be change approval, and why a Domain Admin was
+being used on a workstation at all (IAM-01).
+*Correction:* my first read called this a failed password attempt. Nothing in
 these events involves authentication.
 
-**#3 Linux cron.** `journalctl -t crontab` (edits) + `journalctl -u cron`
-(executions) on splunk-soc: REPLACE 03:08:41 -> runs every minute 03:09-03:24
-as `nikola (uid 1000)` -> DELETE 03:24:38 -> no nikola session at 03:25. Root
-`e2scrub_all` / `cron.hourly` lines are normal system jobs, excluded. The 03:09
-run has session lines but **no CMD line** - it can be said a nikola cron
-session ran; not what it executed. uid 1000 = no privilege escalation, though a
-user account on the SIEM can still alter its own files.
+**#3 Linux cron.** On splunk-soc, `journalctl -t crontab` shows the edits and
+`journalctl -u cron` shows the executions: REPLACE at 03:08:41, runs every
+minute 03:09-03:24 as `nikola (uid 1000)`, DELETE at 03:24:38, and no nikola
+session at 03:25. Root's `e2scrub_all` / `cron.hourly` lines are normal system
+jobs and were excluded. The 03:09 run has session lines but **no CMD line**, so
+all that can be said is that a nikola cron session ran, not what it executed.
+uid 1000 means no privilege escalation, though a user account on the SIEM can
+still alter its own files.
 
-**#4 Suricata.** 2 alerts, 08/25/2026 20:47:00 and 20:47:20,
-`192.168.56.1` (host PC, VirtualBox host-only adapter) -> `192.168.56.112:5601`
-(Kibana). Priority 3 = Suricata's lowest. Plain-HTTP Kibana confuses protocol
-detection. Tuning candidate: suppress SID 2260000 for src 192.168.56.1 -> :5601.
+**#4 Suricata.** Two alerts, 08/25/2026 20:47:00 and 20:47:20, from
+`192.168.56.1` (the host PC's VirtualBox host-only adapter) to
+`192.168.56.112:5601` (Kibana). Priority 3 is Suricata's lowest. Plain-HTTP
+Kibana confuses the protocol detection. This is a tuning candidate: suppress
+SID 2260000 for src 192.168.56.1 -> :5601.
 
-**#5 nslookup - missing-evidence case 1.**
-
-- Kibana, Aug 1 - Sep 30: `process.name:"nslookup.exe"` = 118 docs (mix of
-  Event 1 and Event 3); `event.code:"22" and dns.question.name:*microsoft.com*`
-  = 0.
-- Event 1 (30): microsoft.com / github.com / google.com in rotation ~18 s apart,
-  Aug 28 21:14-21:15, user Nikola - scripted (Phase 5 loop).
-- Event 3: each run contacted `10.0.2.3:53` (VirtualBox NAT DNS).
+**#5 nslookup - missing-evidence case 1.** Searching Kibana from Aug 1 to Sep
+30, `process.name:"nslookup.exe"` returned 118 docs, a mix of Event 1 and Event
+3, while `event.code:"22" and dns.question.name:*microsoft.com*` returned 0. The
+30 Event 1 records show microsoft.com / github.com / google.com in rotation ~18 s
+apart on Aug 28 21:14-21:15 as user Nikola, which looks scripted (the Phase 5
+loop). The Event 3 records show each run contacting `10.0.2.3:53` (VirtualBox
+NAT DNS).
 
 | | |
 |---|---|
@@ -290,39 +300,41 @@ detection. Tuning candidate: suppress SID 2260000 for src 192.168.56.1 -> :5601.
 | **Why the gap** | nslookup queries DNS directly and bypasses the Windows DNS Client that Sysmon Event 22 records - a collection limit, not tampering |
 | **Evidence needed next** | DNS server query logs (the VirtualBox resolver keeps none); a sensor on the NAT path - Suricata monitors host-only `enp0s8` only and **cannot see this traffic**; confirm parent process = Phase 5 script |
 
-**#6 Fake Okta.** `okta-verification[.]com` is not Okta-owned. Medium: confirmed
-phishing, no evidence of click or credential entry. Escalate to High if clicked,
-Critical if credentials were used. Next check: proxy/DNS visits, IdP sign-ins,
-other recipients.
-*Correction:* I first rated it Critical; my severity model reserves Critical for
-confirmed compromise.
+**#6 Fake Okta.** `okta-verification[.]com` is not Okta-owned. Medium:
+confirmed phishing, but no evidence anyone clicked or entered credentials. It
+would go to High if clicked, and Critical if credentials were used. Next checks:
+proxy/DNS visits, IdP sign-ins, and other recipients.
+*Correction:* I first rated it Critical, but my own severity model reserves
+Critical for confirmed compromise.
 
 **#7 Invoice ZIP.** Sender `billing@secure-invoices-payments[.]com`,
-`Invoice_INV-88421.zip`. High: unsolicited archive plus payment urgency aimed at
-finance. Verdict "suspicious, pending sandbox/hash" - the risk is in the file
-and cannot be proven from the email text.
+attachment `Invoice_INV-88421.zip`. High: an unsolicited archive plus payment
+urgency aimed at finance. The verdict is "suspicious, pending sandbox/hash",
+because the risk lives in the file and can't be proven from the email text.
 *Correction:* I first put the sender in the asset field and called the payload
 "malicious" before any analysis.
 
-**#8 Password spray.** `index=* host=DC01 EventCode=4771`: 7 events Oct 5
-13:48-13:53 against soc.analyst1 / helpdesk.user1 / test.employee1, all from
-`::ffff:192.168.56.114` (DESKTOP-BN86O9N), all `0x18`. One Sep 30 20:38 event
-excluded as unrelated. Medium: spray pattern, no success.
+**#8 Password spray.** `index=* host=DC01 EventCode=4771` returned 7 events on
+Oct 5, 13:48-13:53, against soc.analyst1 / helpdesk.user1 / test.employee1, all
+from `::ffff:192.168.56.114` (DESKTOP-BN86O9N) and all `0x18`. One Sep 30 20:38
+event was unrelated and excluded. Medium: a spray pattern with no success.
 *Correction:* `0x18` is the Kerberos **Failure_Code** (bad password), not a
-Logon Type - so every attempt failed.
+Logon Type, which means every attempt failed.
 
-**#9 Domain Admins.** 4728 at 14:54:37 and 4729 at 14:54:46 (~9.6 s),
-actor `Administrator`, target `test.employee1`. In 4728/4729 the first
-`Account_Name` is the actor and the second is the member. Baseline noise
-separated: Sep 18 `MINWINPC$` (Windows install) and Sep 26 `ANONYMOUS LOGON`
-adding Administrator to Domain Admins / Group Policy Creator Owners (domain
-promotion - to confirm against Phase 10 dates).
-**Side finding:** a 4728 on Sep 30 21:02:54 adds helpdesk.user1 to a group named
-**IT Admins** - the event the Day 13 note was looking for. It conflicts with the
-replication metadata (live group never held a member), so the group-SID
-comparison is now the decisive check.
+**#9 Domain Admins.** 4728 at 14:54:37 and 4729 at 14:54:46 (~9.6 s), actor
+`Administrator`, target `test.employee1`. In 4728/4729 the first
+`Account_Name` is the actor and the second is the member. Two sets of baseline
+noise got separated out: Sep 18 `MINWINPC$` (the Windows install), and Sep 26
+`ANONYMOUS LOGON` adding Administrator to Domain Admins / Group Policy Creator
+Owners, which looks like the domain promotion but still needs confirming
+against the Phase 10 dates.
+**Side finding:** a 4728 on Sep 30 21:02:54 adds helpdesk.user1 to a group
+named **IT Admins**, the very event the Day 13 note was looking for. It
+conflicts with the replication metadata (the live group never held a member),
+so comparing the group SIDs is now the decisive check.
 
-**#10 Admin logon failure - missing-evidence case 2.** From Day 13 Section 9.3.
+**#10 Admin logon failure - missing-evidence case 2.** This one comes from Day
+13 Section 9.3.
 
 | | |
 |---|---|
@@ -342,7 +354,7 @@ comparison is now the decisive check.
 | Oct 21 | Instance granted; not logged into |
 | Nov 9 | Instance gone (reclaimed after ~19 days idle). Requested **Australia** - provisioned immediately: `dev413493`, user `admin` |
 
-Credentials stored in the password manager, not in this log.
+Credentials are in the password manager, not in this log.
 
 ## 6.2 INC0010001 Lifecycle
 
@@ -364,20 +376,24 @@ Credentials stored in the password manager, not in this log.
 
 ## 6.3 Observations
 
-- **SLA breach:** Priority 1 response SLA (15 min) completed at 305% - response
-  is measured to assignment, which happened 45 minutes after creation. In a
-  real queue: assign first, investigate after. The resolution SLA paused at
-  78.86% when the incident was resolved.
-- **Self Service view** hides analyst fields; create from All -> Incident ->
-  Create New for the full form.
-- **Assigned to is filtered by Assignment group membership.** System
-  Administrator was not offered because it is not in the Network group, and the
-  Network group appeared to have no members. Switched to Service Desk rather
-  than adding admin to a group (no unneeded configuration change).
-- **Submit vs Save/Update:** Submit and Update return to the list; the form
-  menu Save keeps it open.
-- **Closure wording:** a confirmed perimeter compromise is not "solved" at
-  L1/L2 - the resolution notes record the handoff to IR and what remains open.
+The SLA breach was the most useful lesson here. The Priority 1 response SLA (15
+min) completed at 305%, because response is measured to assignment, and
+assignment happened 45 minutes after creation. In a real queue that means:
+assign first, investigate after. The resolution SLA paused at 78.86% when the
+incident was resolved.
+
+A few things about ServiceNow itself. The Self Service view hides the analyst
+fields, so the full form comes from All -> Incident -> Create New. The
+"Assigned to" list is filtered by Assignment group membership. System
+Administrator wasn't offered because it isn't in the Network group, and the
+Network group appeared to have no members. Rather than add admin to a group, I
+switched to Service Desk, which avoided an unneeded configuration change.
+Submit and Update both return to the list, while the form menu's Save keeps it
+open.
+
+The closure wording mattered too. A confirmed perimeter compromise isn't
+"solved" at L1/L2, so the resolution notes record the handoff to IR and what
+remains open.
 
 ---
 
@@ -400,60 +416,68 @@ Credentials stored in the password manager, not in this log.
 
 # 8. Open Items
 
-- Fix the four Excel-reformatted timestamps in the PaloAltoRCE ticket.
-- Alert #10: run `host=DESKTOP-BN86O9N EventCode=4625` to close the Day 13
-  "local failure reason" question.
-- IT Admins: compare the Sep 30 21:02:54 4728 group SID with the live
-  `objectSid` (now the decisive check).
-- Confirm the Sep 26 `ANONYMOUS LOGON` 4728s against the Phase 10 domain
-  promotion date.
-- PaloAltoRCE Q3-Q6 if trial access becomes available again.
-- Carried from Day 13: DC01 evaluation licence; password expiries -
-  `soc.analyst1` 11/10, `svc_legacy` / `svc_web` 11/16 (new passwords 12+
-  characters); Phase 12 logging gaps; Splunk forwarder bookmark defect.
-- Keep the ServiceNow PDI active.
+Everything here is still **open**. The PaloAltoRCE ticket has four
+Excel-reformatted timestamps to fix, and lab questions Q3-Q6 are waiting in
+case trial access comes back.
+
+Two items close out earlier work. For Alert #10, running
+`host=DESKTOP-BN86O9N EventCode=4625` would answer the Day 13 "local failure
+reason" question. For IT Admins, comparing the group SID in the Sep 30 21:02:54
+4728 with the live `objectSid` is now the decisive check. The Sep 26
+`ANONYMOUS LOGON` 4728s also need confirming against the Phase 10 domain
+promotion date.
+
+Carried over from Day 13: the DC01 evaluation licence; password expiries for
+`soc.analyst1` on 11/10 and `svc_legacy` / `svc_web` on 11/16 (new passwords
+12+ characters); the Phase 12 logging gaps; and the Splunk forwarder bookmark
+defect. And the ServiceNow PDI needs regular logins to stay alive.
 
 ---
 
 # 9. Skills Demonstrated
 
-- Unfamiliar-case threat hunting in ELK: evidence inventory, scope, IOC pivoting.
-- CVE research from a vendor advisory and translating its indicator into KQL.
-- Payload analysis: path traversal, command injection, `${IFS}`, base64 and
-  UTF-16LE decoding, `/dev/tcp` reverse shells.
-- Attempt vs success reasoning; persistence as proof of execution.
-- Multi-source timeline reconstruction with UTC normalization.
-- Ruling out benign noise (scanners, OS package installs, domain-build events).
-- Containment planning with evidence preservation and business impact.
-- Rapid triage with asset-aware severity across Windows, Linux, network,
-  email, and AD alerts.
-- Incomplete-evidence write-ups: Known / Cannot conclude / Evidence needed.
-- ServiceNow incident lifecycle, assignment groups, work notes, SLAs.
+The external rep was unfamiliar-case threat hunting in ELK: inventorying
+evidence, setting scope, and pivoting on IOCs. It started with research from a
+vendor advisory and turning its indicator into KQL. Payload analysis covered
+path traversal, command injection, `${IFS}`, base64 and UTF-16LE decoding, and
+`/dev/tcp` reverse shells. The key reasoning was attempt versus success, using
+persistence as proof of execution, and the timeline had to be rebuilt across
+multiple sources with UTC normalization.
+
+Around that came ruling out benign noise (scanners, OS package installs,
+domain-build events) and planning containment that preserves evidence and
+weighs business impact. Queue Day added rapid triage with asset-aware severity
+across Windows, Linux, network, email, and AD alerts, plus incomplete-evidence
+write-ups in the Known / Cannot conclude / Evidence needed format. The case
+work covered the ServiceNow incident lifecycle, assignment groups, work notes,
+and SLAs.
 
 ---
 
 # 10. Interview-Ready Summary
 
 > To practice on cases I didn't build, I worked an unfamiliar CyberDefenders lab
-> on CVE-2024-3400 in Palo Alto firewalls using ELK. I inventoried the evidence,
-> found the vendor's exploitation indicator in `gpsvc.log`, decoded the base64
-> payloads into execution tests and bash reverse shells, and proved success
-> with a root cron job pulling a script from the attacker every minute. I built
-> a UTC timeline across sources with different timestamp handling, and one
-> lesson stuck: my first answer for initial contact was wrong because I narrowed
-> to the obvious firewall too early - searching the IOC across every source
-> showed the attacker probed a second firewall ten hours earlier.
+> on CVE-2024-3400 in Palo Alto firewalls using ELK. After inventorying the
+> evidence, I found the vendor's exploitation indicator in `gpsvc.log`, decoded
+> the base64 payloads into execution tests and bash reverse shells, and proved
+> success with a root cron job pulling a script from the attacker every minute.
+> The UTC timeline had to be built across sources with different timestamp
+> handling, and one lesson stuck: my first answer for initial contact was wrong
+> because I narrowed to the obvious firewall too early. Searching the IOC
+> across every source showed the attacker had probed a second firewall ten
+> hours earlier.
 >
-> I wrote it up as a Critical ticket with containment - preserve evidence,
+> The write-up was a Critical ticket with containment: preserve evidence,
 > isolate, block the attacker IP outbound as well as inbound, rebuild, patch,
-> rotate credentials - and took it through a ServiceNow lifecycle: assignment,
-> status, IOC work notes, and an escalation to IR, where I also saw a P1
-> response SLA breach because assignment lagged.
+> rotate credentials. I took it through a ServiceNow lifecycle with
+> assignment, status, IOC work notes, and an escalation to IR, and saw a P1
+> response SLA breach first-hand because assignment lagged.
 >
-> I then re-triaged ten alerts from my lab across endpoint, Linux, network,
-> phishing and Active Directory, tying each severity to the asset's business
-> criticality, and wrote two missing-evidence cases stating exactly what the
-> logs could and couldn't prove and where the missing evidence would be.
+> Then came ten alerts from my own lab, re-triaged across endpoint, Linux,
+> network, phishing and Active Directory, with each severity tied to the
+> asset's business criticality. Two of them were missing-evidence cases, where
+> I wrote down exactly what the logs could and couldn't prove and where the
+> missing evidence would be.
 
 ---
 
@@ -461,21 +485,19 @@ Credentials stored in the password manager, not in this log.
 
 Practice Checkpoint 01 is complete.
 
-I can now:
-
-- Choose external practice that is safe for a monitored lab.
-- Work an unfamiliar case from raw logs to a defensible conclusion.
-- Separate event time from ingestion time and normalize to UTC.
-- Tell an attempt from a success, and say what proves the difference.
-- Rate severity from evidence and set priority from asset criticality.
-- Write defensible non-conclusions when telemetry is missing.
-- Move a case through ServiceNow from creation to escalation and resolution.
+Coming out of it, I know how to pick external practice that's safe for a
+monitored lab, and how to work an unfamiliar case from raw logs to a
+defensible conclusion. That means separating event time from ingestion time
+and normalizing to UTC, telling an attempt from a success and naming what
+proves the difference, and rating severity from evidence while setting
+priority from asset criticality. When telemetry is missing, the answer is a
+defensible non-conclusion. And a case can now go through ServiceNow from
+creation to escalation and resolution.
 
 ## Up Next
 
 **Capstone 02 - Endpoint and Identity Investigation Capstone**
 
-- Investigate an identity-driven endpoint compromise scenario.
-- Produce a timeline, a containment recommendation, and an identity hardening
-  report.
-- Interview defense of Track 3 work.
+Next is an identity-driven endpoint compromise scenario: build a timeline, a
+containment recommendation, and an identity hardening report, then defend the
+Track 3 work in an interview.
