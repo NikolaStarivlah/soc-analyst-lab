@@ -10,7 +10,11 @@
 
 **Completed for website / portfolio documentation**
 
-This phase took alerts and events reviewed during Phase 5 and turned them into SOC-style tickets, escalation summaries, severity decisions, and shift handoff notes. Every ticket in this log was built from a real document pulled live from Kibana Discover — process IDs, parent-process chains, SHA256 hashes, and timestamps are actual values recorded in this lab, not template placeholders.
+This phase took the alerts and events reviewed in Phase 5 and turned them into
+SOC-style tickets, escalation summaries, severity decisions, and shift handoff
+notes. Every ticket here was built from a real document pulled live from
+Kibana Discover. The process IDs, parent-process chains, SHA256 hashes, and
+timestamps are actual values recorded in this lab, not template placeholders.
 
 Phase 5 answered:
 
@@ -37,7 +41,10 @@ How do I hand this off to another analyst?
 
 # 1. Phase Overview
 
-Phase 6 built on the high-volume triage work completed in Phase 5. Instead of only reviewing alerts in Kibana, this phase focused on writing clean SOC documentation directly from live evidence: five SOC tickets, three escalation summaries, and two shift handoff notes.
+Phase 5 was high-volume triage. This phase built on it by moving from
+reviewing alerts in Kibana to writing clean SOC documentation directly from
+live evidence: five SOC tickets, three escalation summaries, and two shift
+handoff notes.
 
 ---
 
@@ -61,37 +68,39 @@ User: DESKTOP-BN86O9N\Nikola (confirmed via `whoami`)
 
 ## Tools Used
 
-- Elastic / Kibana Discover
-- Sysmon (Microsoft-Windows-Sysmon/Operational)
-- Windows Security log
-- Elastic Agent / Fleet
-- Phase 5 activity loop events as ticket source material
+The work ran in Elastic / Kibana Discover, on Sysmon
+(Microsoft-Windows-Sysmon/Operational) and Windows Security log data collected
+by Elastic Agent / Fleet, with the Phase 5 activity loop events as the source
+material for the tickets.
+
+Every value above was reconfirmed live on both VMs before any ticket was
+written.
 
 ---
 
 # 3. Phase 6 Goal
 
-Deliverables completed for this log:
-
-- 5 SOC tickets, each built from a real Kibana document
-- 3 escalation summaries (1 from a live, safely simulated event; 2 from existing ticket evidence)
-- 2 shift handoff notes
-- Severity reasoning notes
-- Ticket and escalation writing templates
-- Lessons learned
-- Website/GitHub-ready documentation
+| Deliverable | Detail |
+|---|---|
+| SOC tickets | 5, each built from a real Kibana document |
+| Escalation summaries | 3 (1 from a live, safely simulated event; 2 from existing ticket evidence) |
+| Shift handoff notes | 2 |
+| Supporting material | Severity reasoning notes, ticket and escalation writing templates, lessons learned |
+| Output | Website/GitHub-ready documentation |
 
 ---
 
 # 4. Key Concept: Triage vs Ticket vs Escalation
 
-**Triage** — first-look analysis. Answers: What happened? Who was involved? What evidence exists? Is this expected or suspicious?
+These four pieces of SOC writing get confused easily, so here's what each one
+is for:
 
-**SOC Ticket** — a formal written record. Answers: What happened? What host/user was affected? What evidence supports the analysis? What was the verdict? What should be done next?
-
-**Escalation Summary** — shorter, written for L2/IR/security engineering. Answers: Here is the suspicious activity. Here is why it matters. Here is what I checked. Here is what I recommend next.
-
-**Shift Handoff** — summarizes the shift so the next analyst can continue without losing context. Answers: What did I review? What did I close? What is still open? What should the next analyst watch?
+| Type | What it is | What it answers |
+|---|---|---|
+| **Triage** | First-look analysis | What happened? Who was involved? What evidence exists? Is this expected or suspicious? |
+| **SOC Ticket** | A formal written record | What happened? What host/user was affected? What evidence supports the analysis? What was the verdict? What should be done next? |
+| **Escalation Summary** | Shorter, written for L2/IR/security engineering | Here is the suspicious activity. Here is why it matters. Here is what I checked. Here is what I recommend next. |
+| **Shift Handoff** | A summary of the shift so the next analyst can continue without losing context | What did I review? What did I close? What is still open? What should the next analyst watch? |
 
 ---
 
@@ -142,7 +151,7 @@ Benign by context / Suspicious by technique / False positive / Escalate
 
 # 6. Severity Reasoning Model
 
-Severity comes from `command + user + parent process + destination + frequency + impact + follow-on activity` — not the command name alone.
+Severity comes from `command + user + parent process + destination + frequency + impact + follow-on activity`, never the command name alone.
 
 ```text
 Low:      Normal/noisy activity, expected behavior, little risk.
@@ -153,7 +162,10 @@ Critical: Confirmed compromise, active malware, ransomware, data theft,
           domain-wide impact, or production outage.
 ```
 
-**Key lesson:** Severity and verdict are different. `Severity: Medium / Verdict: Benign by context` means the behavior was important enough to review, but after analysis it was authorized or expected.
+The key point is that severity and verdict are different things.
+`Severity: Medium / Verdict: Benign by context` means the behavior mattered
+enough to review, but turned out to be authorized or expected once it was
+analyzed.
 
 ---
 
@@ -206,7 +218,7 @@ Timestamp: Aug 29, 2026 @ 17:37:38.333
 ```
 
 ## Analysis
-Sysmon Event ID 1 shows `whoami.exe` launched from a PowerShell session under `Nikola`. `whoami` is a routine command used to confirm the current user context — legitimate for admin/troubleshooting use, but also a common first move for an attacker confirming what account they landed on after gaining access. In this lab, the activity is expected: it matches the Phase 5 scripted activity loop, runs under the known interactive account, and has a normal Microsoft-signed parent (`powershell.exe`). No suspicious follow-on activity observed.
+Sysmon Event ID 1 shows `whoami.exe` launched from a PowerShell session under `Nikola`. `whoami` is a routine way to confirm the current user context. Admins and troubleshooters use it all the time, but it's also a common first move for an attacker checking which account they've landed on. Here the activity is expected: it matches the Phase 5 scripted activity loop, runs under the known interactive account, and has a normal Microsoft-signed parent (`powershell.exe`). No suspicious follow-on activity was observed.
 
 ## Verdict
 Benign by context / suspicious by technique
@@ -255,7 +267,7 @@ Timestamp: Aug 28, 2026 @ 21:15:20.236
 ```
 
 ## Analysis
-Sysmon Event ID 1 shows `net.exe localgroup administrators` was run, which internally hands execution to `net1.exe` — expected Windows internals, not duplicate logging. This command enumerates members of the local Administrators group. It's security-relevant because attackers commonly use it post-compromise to check whether they already have elevated access or to identify high-value accounts for privilege escalation/lateral movement. In this lab, the activity is expected: it matches the Phase 5 scripted loop, runs under the known interactive account (`Nikola`), and both binaries are Microsoft-signed with normal metadata. No account creation or group-membership change was observed alongside it.
+Sysmon Event ID 1 shows `net.exe localgroup administrators` running and handing execution off to `net1.exe` internally, which is normal Windows behavior and not duplicate logging. The command lists the members of the local Administrators group. That matters because attackers commonly run it after a compromise, to see whether they already have elevated access or to find high-value accounts for privilege escalation or lateral movement. Here the activity is expected: it matches the Phase 5 scripted loop, runs under the known interactive account (`Nikola`), and both binaries are Microsoft-signed with normal metadata. No account creation or group-membership change showed up alongside it.
 
 ## Verdict
 Benign by context / suspicious by technique
@@ -304,7 +316,7 @@ Timestamp: Aug 28, 2026 @ 21:15:13.858
 ```
 
 ## Analysis
-Sysmon Event ID 1 shows `curl.exe` launched from a PowerShell session to make an outbound HTTPS request to `github.com`. Command-line web requests can be legitimate — testing, troubleshooting, tool downloads — but are also a common way attackers retrieve payloads or contact external infrastructure. In this lab the activity is expected, matching the Phase 5 scripted loop under the known interactive account. The corresponding DNS Query event (Sysmon 22) independently confirmed the destination resolved to `140.82.114.4` (GitHub's real IP), and no follow-on file execution was observed from this session.
+Sysmon Event ID 1 shows `curl.exe` launched from a PowerShell session to make an outbound HTTPS request to `github.com`. Command-line web requests have legitimate uses like testing, troubleshooting, and tool downloads, but they're also a common way for attackers to pull payloads or reach external infrastructure. Here the activity is expected, matching the Phase 5 scripted loop under the known interactive account. The matching DNS Query event (Sysmon 22) independently confirmed the destination resolved to `140.82.114.4` (GitHub's real IP), and no follow-on file execution was observed from this session.
 
 ## Verdict
 Benign by context / suspicious by technique
@@ -353,7 +365,7 @@ Timestamp: Aug 28, 2026 @ 21:15:13.729
 ```
 
 ## Analysis
-Sysmon Event ID 1 shows `nslookup.exe` launched from PowerShell to resolve `microsoft.com`. DNS lookups are routine for troubleshooting and connectivity testing, but can also appear during attacker reconnaissance or C2 domain validation. Here, the queried domain is a well-known, legitimate Microsoft domain, and the activity matches the Phase 5 scripted loop under the known interactive account. As established in Phase 5, `nslookup.exe` doesn't generate a Sysmon Event 22 (DNS Query) in this environment — it resolves outside the standard OS resolver path — so this Process Creation event is the only Sysmon record of this lookup; no separate DNS Query record independently confirms resolution success.
+Sysmon Event ID 1 shows `nslookup.exe` launched from PowerShell to resolve `microsoft.com`. DNS lookups are routine for troubleshooting and connectivity testing, but they also show up in attacker reconnaissance or C2 domain checks. Here the domain is a well-known, legitimate Microsoft domain, and the activity matches the Phase 5 scripted loop under the known interactive account. As Phase 5 established, `nslookup.exe` doesn't generate a Sysmon Event 22 (DNS Query) in this environment, because it resolves outside the standard OS resolver path. That makes this Process Creation event the only Sysmon record of the lookup, with no separate DNS Query record to independently confirm that resolution succeeded.
 
 ## Verdict
 Benign by context
@@ -395,10 +407,10 @@ Time range checked: Aug 10, 2026 @ 13:03 - Aug 25, 2026 @ 16:33 (~2 weeks)
 Result: 0 documents
 ```
 
-Note: an earlier unscoped query (`event.code: "4625"` without a channel filter) returned 3 hits, but these were all from `winlog.channel: "Application"` under the `Microsoft-Windows-EventSystem` provider — unrelated COM+ duplicate-suppression notices, not authentication events. Event ID numbers are only meaningful together with their channel and provider; this was verified by inspecting `winlog.channel` and the event message before drawing any conclusion.
+An earlier unscoped query (`event.code: "4625"` with no channel filter) did return 3 hits, but all of them were from `winlog.channel: "Application"` under the `Microsoft-Windows-EventSystem` provider: unrelated COM+ duplicate-suppression notices, not authentication events. An Event ID number only means something together with its channel and provider, and checking `winlog.channel` and the event message is what caught this before any conclusion was drawn.
 
 ## Analysis
-No failed logon attempts were recorded against this host's Security log across the full review window. This is a legitimate and useful baseline to have on record, consistent with the Phase 4/5 finding that an empty, properly verified result (correct channel, full time range) is itself valid evidence — not a sign of a broken query.
+No failed logon attempts were recorded in this host's Security log across the whole review window. That's a legitimate and useful baseline to have on record, and it fits the Phase 4/5 finding that an empty result, properly verified against the right channel and the full time range, is valid evidence in its own right and not a sign of a broken query.
 
 ## Verdict
 Benign - clean baseline
@@ -442,7 +454,7 @@ Low / Medium / High / Critical
 # 14. Escalation Summary 1 - Repeated Failed Logon Attempts (Live Simulation)
 
 ## Summary
-Four consecutive failed logon attempts were recorded for local user `Nikola` on host `DESKTOP-BN86O9N` within a 16-second window, followed by a successful logon. All attempts were Interactive (console) logons from the local machine itself. This was a deliberate, safe, reversible simulation (confirmed no account-lockout policy is configured per the Phase 3 CIS review) performed specifically to generate real evidence for this escalation summary, rather than a hypothetical.
+Four failed logon attempts in a row were recorded for local user `Nikola` on host `DESKTOP-BN86O9N` within 16 seconds, followed by a successful logon. Every attempt was an Interactive (console) logon from the machine itself. This was a deliberate, safe, reversible simulation, run to generate real evidence for this summary instead of a hypothetical one. The Phase 3 CIS review had already confirmed there's no account-lockout policy configured.
 
 ## Evidence Reviewed
 ```text
@@ -464,9 +476,9 @@ Related fields:
 ```
 
 ## Analyst Assessment
-Windows Security Event ID 4625 indicates a failed logon attempt. Four consecutive failures against the same known account in a short window would normally warrant scrutiny for password guessing or brute-force behavior. However, several fields here point away from that: the logon type is `Interactive` (a console/keyboard logon, not a network- or remote-service-based logon type like 3, 10, or 11), the source IP is the loopback address `127.0.0.1`, and the workstation name matches the target host itself — meaning these attempts originated at the physical console of the machine being logged into, not from a remote or unknown source. This pattern is consistent with a local user mistyping their own password multiple times, not an external attacker.
+Windows Security Event ID 4625 means a logon attempt failed. Four failures in a row against the same known account in a short window would normally get a closer look for password guessing or brute force. But several fields point the other way. The logon type is `Interactive`, a console/keyboard logon, not a network or remote-service type like 3, 10, or 11. The source IP is the loopback address `127.0.0.1`, and the workstation name matches the target host itself. So these attempts came from the physical console of the machine being logged into, not from a remote or unknown source, which is consistent with a local user mistyping their own password a few times rather than an external attacker.
 
-The same event set would be assessed very differently if the `LogonType` were network/RDP-based rather than Interactive, the source IP were external or unrecognized, the target account were unrecognized/privileged, or the attempts spanned multiple different usernames.
+The same set of events would read very differently if the `LogonType` were network or RDP-based instead of Interactive, if the source IP were external or unrecognized, if the target account were unrecognized or privileged, or if the attempts spread across several usernames.
 
 ## Risk
 ```text
@@ -485,7 +497,7 @@ Would be High if: LogonType were network/RDP-based, source IP were external, tar
 # 15. Escalation Summary 2 - curl.exe Launched from PowerShell
 
 ## Summary
-A local user executed `curl.exe` from PowerShell to connect to `https://github.com` on host `DESKTOP-BN86O9N`. The activity should be reviewed because command-line web requests can be used for legitimate administration or for downloading files, contacting external infrastructure, or transferring data.
+A local user ran `curl.exe` from PowerShell to connect to `https://github.com` on host `DESKTOP-BN86O9N`. It's worth reviewing because command-line web requests serve legitimate administration, but also downloading files, contacting external infrastructure, or moving data out.
 
 ## Evidence Reviewed
 ```text
@@ -501,7 +513,7 @@ Timestamp: Aug 28, 2026 @ 21:15:13.858
 ```
 
 ## Analyst Assessment
-Sysmon Event ID 1 shows `curl.exe` launched from PowerShell to make an outbound HTTPS request to GitHub. This is security-relevant because command-line web tools can download scripts, payloads, or tools, contact external infrastructure, or transfer data. It is not automatically malicious, but should be reviewed if unexpected, repeated, associated with unknown domains, or followed by file creation or execution. In this case, the corresponding DNS Query event independently confirmed the destination resolved to a legitimate GitHub IP (`140.82.114.4`), and no follow-on file execution was observed.
+Sysmon Event ID 1 shows `curl.exe` launched from PowerShell to make an outbound HTTPS request to GitHub. Command-line web tools can download scripts, payloads, or tools, reach external infrastructure, or move data, which is why this matters. It isn't automatically malicious, but it deserves review if it's unexpected, repeated, tied to unknown domains, or followed by file creation or execution. In this case the matching DNS Query event independently confirmed the destination resolved to a legitimate GitHub IP (`140.82.114.4`), and no follow-on file execution was observed.
 
 ## Risk
 ```text
@@ -522,7 +534,7 @@ High if: the command downloaded files, contacted an unrecognized/malicious domai
 # 16. Escalation Summary 3 - Local Administrators Group Enumeration
 
 ## Summary
-A local user executed a command to enumerate members of the local Administrators group on host `DESKTOP-BN86O9N`. This activity reveals which accounts have local administrator privileges on the endpoint.
+A local user ran a command to list the members of the local Administrators group on host `DESKTOP-BN86O9N`, revealing which accounts have local administrator privileges on the endpoint.
 
 ## Evidence Reviewed
 ```text
@@ -538,7 +550,7 @@ Timestamp: Aug 28, 2026 @ 21:15:20.236
 ```
 
 ## Analyst Assessment
-Sysmon Event ID 1 indicates process creation. `net.exe localgroup administrators` enumerates local admin group membership, internally handed off to `net1.exe` (expected Windows internals, not duplicate logging). This is security-relevant because attackers commonly use it post-compromise to check for elevated access or identify high-value accounts for privilege escalation or lateral movement. The command alone does not modify the system.
+Sysmon Event ID 1 records process creation. `net.exe localgroup administrators` lists local admin group membership, handing off to `net1.exe` internally, which is normal Windows behavior and not duplicate logging. Attackers commonly run this after a compromise to check for elevated access or to find high-value accounts for privilege escalation or lateral movement. On its own, the command doesn't change anything on the system.
 
 ## Risk
 ```text
@@ -557,7 +569,7 @@ High if followed by: new user creation (4720), a user added to Administrators (4
 # 17. Shift Handoff Note 1 - End-of-Shift Summary
 
 ## Shift Summary
-During this shift, five SOC tickets were created from Phase 5 lab events using Elastic/Kibana and Sysmon/Windows Security telemetry. Reviewed activity included PowerShell user discovery, local administrator group enumeration, a command-line web request, DNS lookup activity, and a baseline check of the Security log for failed logons. One escalation summary was also produced from a live, simulated failed-logon scenario.
+This shift produced five SOC tickets from Phase 5 lab events, using Elastic/Kibana with Sysmon and Windows Security telemetry. The activity reviewed covered PowerShell user discovery, local administrator group enumeration, a command-line web request, DNS lookups, and a baseline check of the Security log for failed logons. One escalation summary also came out of a live, simulated failed-logon scenario.
 
 ## Environment
 ```text
@@ -585,21 +597,20 @@ Interactive/loopback context; high-risk criteria documented for comparison
 ```
 
 ## Findings
-No confirmed malicious activity was identified. All reviewed events were script-generated lab activity or normal Windows behavior. Several activities were suspicious by technique but benign by context: PowerShell `whoami`, `net localgroup administrators`, `curl.exe` to GitHub, and `nslookup` to a known Microsoft domain. A deliberate failed-logon simulation confirmed the environment correctly logs Event ID 4625 with full context fields (logon type, sub-status, failure reason), and that a 2-week pre-simulation baseline showed zero failed logons — a useful clean baseline now on record.
+No confirmed malicious activity turned up. Everything reviewed was script-generated lab activity or normal Windows behavior. Several items were suspicious by technique but benign by context: PowerShell `whoami`, `net localgroup administrators`, `curl.exe` to GitHub, and `nslookup` to a known Microsoft domain. The deliberate failed-logon simulation confirmed the environment logs Event ID 4625 with full context fields (logon type, sub-status, failure reason), and the 2-week pre-simulation baseline showed zero failed logons, which is now a clean baseline on record.
 
 ## Open Items
 No open incidents remain from this session.
 
 ## Recommended Follow-Up
-- Continue practicing SOC ticket writing with higher-risk scenarios (new user creation, user added to Administrators, remote/network-based failed logons, LSASS access).
-- Carry the verified LogonType/source-IP distinction from Escalation 1 into future 4625 triage — Interactive/loopback vs. Network/external is the deciding factor, not just failure count.
+Ticket-writing practice should move on to higher-risk scenarios: new user creation, a user added to Administrators, remote or network-based failed logons, and LSASS access. The LogonType/source-IP distinction verified in Escalation 1 should carry into all future 4625 triage, because Interactive/loopback versus Network/external is what decides it, not the failure count.
 
 ---
 
 # 18. Shift Handoff Note 2 - Next Analyst Handoff
 
 ## Summary for Next Analyst
-The Phase 6 ticket-writing exercise was completed using events generated from the Phase 5 scripted activity loop, plus one live-simulated failed-logon scenario. Reviewed events were primarily benign lab-generated activity, but several map to common attacker techniques — discovery, privilege discovery, command-line web requests, and authentication failure — making them useful for practicing SOC documentation.
+The Phase 6 ticket-writing exercise is done, built from events generated by the Phase 5 scripted activity loop plus one live-simulated failed-logon scenario. The events reviewed were mostly benign lab-generated activity, but several map to common attacker techniques (discovery, privilege discovery, command-line web requests, and authentication failure), which made them good material for practicing SOC documentation.
 
 ## Reviewed Activity
 ```text
@@ -646,50 +657,88 @@ Remote login after failures
 ```
 
 ## Recommended Next Steps
-Move into the next roadmap phase after documenting Phase 6. Future practice should include tickets for higher-risk alerts (new account creation, privilege escalation, remote-based authentication failures) and escalation summaries where escalation is clearly justified rather than closed as benign.
+Once Phase 6 is documented, move on to the next roadmap phase. Future practice should include tickets for higher-risk alerts (new account creation, privilege escalation, remote-based authentication failures) and escalation summaries where escalating is clearly justified, not just closed as benign.
 
 ---
 
 # 19. Lessons Learned
 
-**Lesson 1 – Event IDs are only meaningful with their channel and provider.** A bare `event.code: "4625"` query returned 3 irrelevant hits from the Application log (`Microsoft-Windows-EventSystem`) before the query was scoped to `winlog.channel: "Security"`. The same numeric code means something completely different depending on channel/provider.
+An Event ID only means something together with its channel and provider. A bare
+`event.code: "4625"` query returned 3 irrelevant hits from the Application log
+(`Microsoft-Windows-EventSystem`) until it was scoped to
+`winlog.channel: "Security"`. The same number means something completely
+different in a different channel. Related to that, Windows Security events and
+Sysmon events are separate pipelines: `4625` (Security) and Sysmon Event 1
+(Sysmon/Operational) needed different queries and channels, and gave different
+field sets, the whole way through.
 
-**Lesson 2 – Sysmon event type coverage is tool-specific, not activity-specific.** `curl.exe`'s DNS activity only surfaces via Event 22, not Event 3; `nslookup.exe` generates neither Event 22 nor useful command-line detail outside Event 1. Confirmed again this phase when a `curl.exe` query without an `event.code` filter returned a DNS Query document with no `process.command_line` field — not missing data, just the wrong event type for what was needed.
+Sysmon coverage depends on the tool, not the activity. `curl.exe`'s DNS activity
+only shows up in Event 22, not Event 3, while `nslookup.exe` gives neither Event
+22 nor useful command-line detail outside Event 1. This came up again when a
+`curl.exe` query with no `event.code` filter returned a DNS Query document
+without a `process.command_line` field. Nothing was missing; it was just the
+wrong event type for what I needed.
 
-**Lesson 3 – An empty, properly verified result is real evidence.** The 2-week 4625 baseline returning zero results (checked against the correct channel, full time range) was documented as a clean baseline rather than assumed broken.
+An empty result, properly verified, is real evidence. The 2-week 4625 baseline
+came back with zero results against the correct channel and the full time
+range, so it went on record as a clean baseline instead of being written off as
+a broken query.
 
-**Lesson 4 – Field context decides severity, not the event type alone.** Four failed logons against a known account looks concerning by count alone, but `LogonType: Interactive` and `source.ip: 127.0.0.1` confirmed it was local console activity, not a remote attack — the same event set with a network logon type and external IP would be assessed as High.
+Field context decides severity, not the event type. Four failed logons against a
+known account looks worrying by count alone, but `LogonType: Interactive` and
+`source.ip: 127.0.0.1` showed it was local console activity, not a remote
+attack. The same events with a network logon type and an external IP would be
+High.
 
-**Lesson 5 – Command/process and parent process are different.** Reconfirmed throughout: `whoami.exe`'s parent was `powershell.exe`; `net1.exe`'s parent was `net.exe`; `curl.exe`'s parent was `powershell.exe`. The command tells what ran, the parent tells what launched it.
-
-**Lesson 6 – Windows Security events and Sysmon events are separate pipelines.** `4625` (Security) and Sysmon Event 1 (Sysmon/Operational) required different queries, different channels, and produced different field sets throughout this phase.
+And the command and its parent are two different things. That held throughout:
+`whoami.exe`'s parent was `powershell.exe`, `net1.exe`'s parent was `net.exe`,
+and `curl.exe`'s parent was `powershell.exe`. The command tells you what ran;
+the parent tells you what launched it.
 
 ---
 
 # 20. Interview Translation
 
-In Phase 6, I converted real SIEM evidence from my Elastic/Kibana lab into SOC-style tickets, escalation summaries, and shift handoff notes, pulling every field directly from Kibana Discover rather than working from assumed values. I wrote five tickets covering PowerShell discovery, local administrator enumeration, a command-line web request, DNS lookup activity, and Windows authentication events, documenting host, user, event source, exact process IDs, parent-process chains, and file hashes for each.
-
-Along the way, I caught and corrected a real investigative mistake: an unscoped `event.code` query pulled irrelevant Application-log noise instead of Security-log authentication events, which reinforced that Windows event IDs must always be read together with their log channel. I also ran a safe, reversible failed-logon simulation to generate real Event ID 4625 data, then used the logon-type and source-IP fields to demonstrate why the same alert pattern can be low risk in one context and high risk in another — rather than asserting severity from the event type alone.
-
-This phase reinforced how SOC analysts document findings with verifiable evidence, avoid overclaiming what a log proves, and distinguish genuinely suspicious indicators from benign context using the specific fields available, not assumptions.
+> In Phase 6, I turned real SIEM evidence from my Elastic/Kibana lab into
+> SOC-style tickets, escalation summaries, and shift handoff notes, with every
+> field pulled directly from Kibana Discover instead of assumed values. The five
+> tickets covered PowerShell discovery, local administrator enumeration, a
+> command-line web request, DNS lookup activity, and Windows authentication
+> events, each documenting the host, user, event source, exact process IDs,
+> parent-process chain, and file hashes.
+>
+> Along the way I caught and corrected a real investigative mistake. An
+> unscoped `event.code` query pulled in irrelevant Application-log noise instead
+> of Security-log authentication events, which drove home that Windows event IDs
+> always have to be read with their log channel. I also ran a safe, reversible
+> failed-logon simulation to generate real Event ID 4625 data, then used the
+> logon-type and source-IP fields to show why the same alert pattern can be low
+> risk in one context and high risk in another, instead of judging severity from
+> the event type alone.
+>
+> The phase reinforced how SOC analysts document findings with verifiable
+> evidence, avoid overclaiming what a log proves, and separate genuinely
+> suspicious indicators from benign context using the fields actually
+> available.
 
 ---
 
 # 21. Phase 6 Completion Checklist
 
-- [x] SOC ticket template applied
-- [x] 5 SOC tickets completed from real Kibana evidence (Tickets 1–5)
-- [x] Severity reasoning practiced and justified per ticket
-- [x] 3 escalation summaries completed (1 from a live simulation, 2 from existing ticket evidence)
-- [x] 2 shift handoff notes completed
-- [x] False-positive/benign context documented with supporting fields
-- [x] Evidence-to-alert matching verified for every ticket
-- [x] Windows Security vs. Sysmon distinction practiced and re-confirmed
-- [x] Query miscategorization caught and corrected (Application vs. Security channel)
-- [x] Sysmon event-type coverage gaps (curl/nslookup) carried forward from Phase 5 and reconfirmed
-- [x] Recommended actions written per ticket/escalation
-- [x] Environment identity corrected to match actual lab (DESKTOP-BN86O9N / Nikola / .112 / .114) instead of placeholder values
+| Item | Status |
+|---|---|
+| SOC ticket template applied | Done |
+| 5 SOC tickets completed from real Kibana evidence (Tickets 1–5) | Done |
+| Severity reasoning practiced and justified per ticket | Done |
+| 3 escalation summaries completed (1 from a live simulation, 2 from existing ticket evidence) | Done |
+| 2 shift handoff notes completed | Done |
+| False-positive/benign context documented with supporting fields | Done |
+| Evidence-to-alert matching verified for every ticket | Done |
+| Windows Security vs. Sysmon distinction practiced and re-confirmed | Done |
+| Query miscategorization caught and corrected (Application vs. Security channel) | Done |
+| Sysmon event-type coverage gaps (curl/nslookup) carried forward from Phase 5 and reconfirmed | Done |
+| Recommended actions written per ticket/escalation | Done |
+| Environment identity confirmed live (DESKTOP-BN86O9N / Nikola / .112 / .114) | Done |
 
 ## Final Status
 
