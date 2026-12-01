@@ -5,29 +5,26 @@
 
 ## The Short Version
 
-This phase was my first full vulnerability-management cycle. I installed Nessus
-on my Kali VM, scanned my domain-joined Windows 10 workstation
-(`DESKTOP-BN86O9N`), worked out why the first scans couldn't see anything, got a
-proper credentialed scan running, and ranked what it found. Then I fixed what I
-could, wrote a risk exception for what I couldn't, and rescanned to prove the
-fixes worked. At the end I also scanned the domain controller from the outside.
+This was my first full vulnerability-management cycle: install a scanner, find
+out why it can't see anything, get a proper credentialed scan running, rank what
+it finds, fix what can be fixed, write up what can't, and rescan to prove it.
+The target was my domain-joined Windows 10 workstation (`DESKTOP-BN86O9N`), and
+the domain controller got an outside-in scan at the end.
 
-The workstation went from 22 findings above Info (5 Critical, 14 High,
-2 Medium, 1 Low) down to 18 (4 Critical, 12 High, 1 Medium, 1 Low). The four
-that disappeared were exactly the four I targeted. The rest can't be patched,
-because Windows 10 is out of support and Windows Update has nothing left to
-offer this machine.
+Findings above Info went from 22 (5 Critical, 14 High, 2 Medium, 1 Low) down to
+18 (4 Critical, 12 High, 1 Medium, 1 Low). The four that disappeared were
+exactly the four I targeted. Everything left is stuck behind Windows 10's end of
+support, since Windows Update has nothing more to give this machine.
 
 Three things surprised me. The same host showed 4, then 10, then 22 real
-findings depending on the firewall profile, firewall rules, credentials and
-one Windows service. "No vulnerabilities found" twice really meant "the scanner
-couldn't see in." The finding that explained most of the problems, Windows 10
-end of support, was one Nessus rated only **Low**. And while checking my Phase
-13 work before scanning, I found that one of those fixes had been written up as
-done but had never actually been applied.
+findings depending on the firewall profile, firewall rules, credentials, and one
+Windows service, so "no vulnerabilities found" twice really meant "the scanner
+couldn't see in." The finding behind most of the trouble, Windows 10 end of
+support, was one Nessus rated only **Low**. And a routine re-check of Phase 13
+turned up a fix that had been written up as done but never actually applied.
 
-Everything here was authorized scanning of my own VMs. No production systems
-were involved.
+All scanning here was authorized and limited to my own VMs. No production
+systems were involved.
 
 | What the phase needed | What I did |
 |---|---|
@@ -50,12 +47,11 @@ were involved.
 | `DC01` | Windows Server 2022 domain controller for `nikola.local` | Critical | 192.168.56.10 (static) |
 | `kali-lab` | Scanner (Nessus) | - | 192.168.56.115 |
 
-My PC has 16 GB of RAM, which was the real constraint. With DC01 and the
-workstation at 4 GB each, only 2.9 GB was left free, not enough for a third VM.
-So I put Nessus on the Kali VM I already had instead of building a new one,
-raised Kali to 4 GB (the Nessus minimum), and temporarily cut DC01 to 2 GB and
-the workstation to 3 GB whenever all three needed to run. That left about
-1.8 GB free, which held up fine.
+RAM was the real constraint. My PC has 16 GB, and with DC01 and the workstation
+at 4 GB each, only 2.9 GB was left, not enough for a third VM. Rather than build
+a new scanner VM, Nessus went onto the existing Kali VM, raised to the 4 GB
+Nessus minimum. Whenever all three machines had to run, DC01 dropped to 2 GB and
+the workstation to 3 GB, which left about 1.8 GB free and held up fine.
 
 ---
 
@@ -63,18 +59,18 @@ the workstation to 3 GB whenever all three needed to run. That left about
 
 ### 2.1 DC01's licence had expired again
 
-`slmgr /dlv` on DC01 showed `License Status: Notification, 0xC004F009 (grace
-time expired)` and the "Windows License is expired" watermark. That's the same
-condition that made DC01 shut itself down in Phase 10, so I fixed it first.
-`slmgr /rearm` and a restart gave me a fresh 10-day grace period (14,397
+The watermark gave it away before `slmgr /dlv` confirmed it:
+`License Status: Notification, 0xC004F009 (grace time expired)`. That's the same
+condition that made DC01 shut itself down in Phase 10, so it came first.
+`slmgr /rearm` plus a restart bought a fresh 10-day grace period (14,397
 minutes, 4 rearms left), good until around Dec 8 at 8:34 PM.
 
 ### 2.2 One Phase 13 fix had never been applied
 
-When I logged on as `soc.analyst1`, I expected Windows to ask for a password
-change, because Phase 13 removed that account's non-expiring password and the
-expiry date had already passed. It didn't ask. So before scanning anything, I
-re-checked every Phase 13 fix against the live state.
+Logging on as `soc.analyst1` should have triggered a password-change prompt.
+Phase 13 had supposedly removed that account's non-expiring password, and the
+resulting expiry date was already in the past. No prompt appeared. Before
+scanning anything, every Phase 13 fix got re-checked against the live state.
 
 | Phase 13 fix | What I found | Still in place? |
 |---|---|---|
@@ -85,9 +81,9 @@ re-checked every Phase 13 fix against the live state.
 | `Nikola` removed from local Administrators | Not a member | Yes |
 | **IAM-11: `soc.analyst1` PNE False** | **PasswordNeverExpires True** | **No** |
 
-The question was whether the change had been reverted or had simply never
-landed. Replication metadata answers that, because it records when each
-attribute was last written:
+That left one question: had the change been reverted, or had it never landed?
+Replication metadata answers it, because AD records when each attribute was last
+written:
 
 ```powershell
 'svc_legacy','svc_web','test.employee1','soc.analyst1' | % { $u=$_; Get-ADReplicationAttributeMetadata -Object (Get-ADUser $u).DistinguishedName -Server DC01 -Properties userAccountControl | Select @{n='Account';e={$u}},LastOriginatingChangeTime,Version }
@@ -100,37 +96,37 @@ attribute was last written:
 | test.employee1 | 10/7/2026 10:35:21 PM | 5 |
 | **soc.analyst1** | **9/29/2026 4:48:44 PM** (when the account was created) | **4** |
 
-Every account I changed that night in Phase 13 shows an Oct 7 write except
-`soc.analyst1`, which was never touched after it was created. A snapshot
-rollback would have undone the others too, so that's ruled out. IAM-11 was
-written up in the Day 13 log, but the change never actually happened.
+Every account changed that night in Phase 13 shows an Oct 7 write except
+`soc.analyst1`, which hasn't been touched since it was created. A snapshot
+rollback would have undone the others too, so that's off the table. IAM-11 made
+it into the Day 13 log but never into AD.
 
-I re-applied it with `Set-ADUser soc.analyst1 -PasswordNeverExpires $false`.
-The computed expiry came back as 11/10/2026, already in the past, so the
-account showed `PasswordExpired True`. Then I changed the password from the
-workstation (Ctrl-Alt-Del, Change a password, 12+ characters) and confirmed it
-four ways. Windows said "Your password has been changed." DC01 logged a 4723
+Re-applying it took one command, `Set-ADUser soc.analyst1 -PasswordNeverExpires
+$false`. The computed expiry came back as 11/10/2026, already past, so the
+account immediately showed `PasswordExpired True`. After a password change from
+the workstation (Ctrl-Alt-Del, Change a password, 12+ characters), four separate
+checks agreed. Windows said "Your password has been changed." DC01 logged a 4723
 Audit Success at 9:10:27 PM. AD showed `PasswordLastSet` 11/28/2026 9:10:27 PM,
 `PasswordExpired False`, and a new expiry of 1/9/2027. And
 `net user soc.analyst1 /domain` read the same values straight from the DC.
 
-One small lesson: my first check ran a few minutes before the change finished
-and still showed the old values. Validate after the event, not during it. I've
-added an erratum to the Day 13 log pointing back here.
+One small lesson came out of this. My first check ran a few minutes before the
+change finished and still showed the old values. Validate after the event, not
+during it. The Day 13 log now carries an erratum pointing back here.
 
 ### 2.3 Kali's host-only adapter had no IP
 
-`ip a` showed `eth1` up but with no IPv4 address. `nmcli connection show`
-explained it:
+`ip a` showed `eth1` up but with no IPv4 address, and `nmcli connection show`
+explained why:
 
 | Profile | Device |
 |---|---|
 | Wired connection 1 | **eth0** (should be eth1) |
 | eth0-nat | **--** (inactive) |
 
-This is exactly what my Phase 1 notes warned about. A generic profile that
-isn't tied to an interface can drift onto the wrong one. This time I fixed it
-for good by pinning the profile to `eth1`:
+My Phase 1 notes warned about exactly this. A generic profile that isn't tied to
+an interface can drift onto the wrong one. Pinning it to `eth1` fixed it for
+good:
 
 ```bash
 sudo nmcli connection modify "Wired connection 1" connection.interface-name eth1
@@ -138,17 +134,17 @@ sudo nmcli connection up "eth0-nat"
 sudo nmcli connection up "Wired connection 1"
 ```
 
-That gave eth0 10.0.2.15 and eth1 192.168.56.115, and the binding survived the
-reboot I did to raise Kali's RAM. I took a `Phase14-Pre-Scan` snapshot of DC01
-and the workstation before going further.
+Afterward eth0 had 10.0.2.15 and eth1 had 192.168.56.115, and the binding
+survived the reboot for Kali's RAM increase. DC01 and the workstation got a
+`Phase14-Pre-Scan` snapshot before going further.
 
 ---
 
 ## 3. Setting Up Nessus
 
-I installed Nessus Essentials 10.12.7 (#88) from the vendor `.deb` with
-`sudo apt install ./Nessus-*.deb` and confirmed `nessusd` was enabled and
-running. The free tier has some limits that shaped how I worked:
+Installation was uneventful: Nessus Essentials 10.12.7 (#88) from the vendor
+`.deb` with `sudo apt install ./Nessus-*.deb`, then a check that `nessusd` was
+enabled and running. The free tier's limits mattered more than the install:
 
 | Item | Value |
 |---|---|
@@ -158,12 +154,12 @@ running. The free tier has some limits that shaped how I worked:
 | Policy template | 202610211409 |
 | Exports | **Not available** (CSV and PDF are blocked) |
 
-Because of the 5-IP cap, I always targeted single IPs and never the whole /24.
-Because exports are blocked, I captured findings with filters and screenshots.
-The 30-day plugin delay matters most: anything disclosed in the last month is
-invisible to this scanner. A real team would cover that gap with another source,
-like an EDR inventory or the CISA KEV feed. I snapshotted Kali as
-`Phase14-Nessus-Installed`.
+Each limit shaped the method. With a 5-IP cap, every scan targeted a single IP,
+never the whole /24. With exports blocked, findings were captured with filters
+and screenshots. The 30-day plugin delay is the one that matters in real life:
+anything disclosed in the last month is invisible to this scanner, and a real
+team would cover that gap with another source, like an EDR inventory or the CISA
+KEV feed. Kali got a `Phase14-Nessus-Installed` snapshot.
 
 ---
 
@@ -171,39 +167,40 @@ like an EDR inventory or the CISA KEV feed. I snapshotted Kali as
 
 ### 4.1 P14-01, the untrusted-network view
 
-My first scan (Nov 29, 5:50-5:59 PM) came back with 4 Info findings, no open TCP
-ports, and no OS identified. On the workstation I checked why:
+Nov 29, 5:50-5:59 PM: 4 Info findings, no open TCP ports, no OS identified.
+The workstation showed why:
 
 ```powershell
 Get-NetConnectionProfile | Select InterfaceAlias,NetworkCategory
 Get-NetFirewallProfile | Select Name,Enabled,DefaultInboundAction
 ```
 
-Both adapters were on the **Public** profile, because DC01 was off and Windows
-couldn't recognize the domain network. Every profile was set to block inbound by
-default. So the result wasn't wrong. It's a fair picture of how this laptop
-looks on hotel Wi-Fi, which is exactly what you want: nothing.
+Both adapters were on the **Public** profile, because with DC01 off Windows
+couldn't recognize the domain network, and every profile blocked inbound by
+default. So the result wasn't wrong. It's an honest picture of this laptop on
+hotel Wi-Fi, and "nothing" is exactly what you want there.
 
 ### 4.2 P14-02, the corporate-network view
 
-I started DC01, both adapters switched to **DomainAuthenticated**, and I scanned
-again (6:31-6:39 PM). This time I got 10 Info findings. Port 135 was open, and
-the endpoint mapper listed remote RPC services, including the Service Control
-Manager on 49699, the Task Scheduler (`atsvc`), `\pipe\lsass`, and dynamic RPC
-ports 49664-49667, 49670 and 49671. The OS guess was "Windows 10 Enterprise /
-Server 2019" with 59% confidence, which is wrong. It's Windows 10 Pro, and
-that's a good reminder that uncredentialed OS detection is only a guess.
+Once DC01 was up, both adapters switched to **DomainAuthenticated**, and the
+6:31-6:39 PM scan found 10 Info findings. Port 135 was open, and the endpoint
+mapper listed remote RPC services, including the Service Control Manager on
+49699, the Task Scheduler (`atsvc`), `\pipe\lsass`, and dynamic RPC ports
+49664-49667, 49670 and 49671. The OS guess, "Windows 10 Enterprise / Server
+2019" at 59% confidence, was wrong. It's Windows 10 Pro, a good reminder that
+uncredentialed OS detection is only a guess.
 
-I made one mistake here. I read the "445/tcp" entries in the DCE output as
-meaning port 445 was open. It wasn't. The SYN scanner only reported 135. Those
+My mistake on this scan: the DCE output listed "445/tcp" entries, and I read
+them as port 445 being open. The SYN scanner only ever reported 135. Those
 entries were services advertising SMB as a transport, learned through port 135,
-which doesn't mean 445 was reachable. An nmap check in the next section showed
-445 was filtered.
+which says nothing about whether 445 was reachable. An nmap check in the next
+section showed it was filtered.
 
-What I took from this pair of scans: the same workstation exposes the RPC,
-Service Control Manager and Scheduler interfaces on the corporate network but
-not off it. Those are the interfaces PsExec and remote scheduled tasks rely on,
-which is how the attacker moved laterally in Capstone 02.
+Put side by side, the two scans say something useful. On the corporate network
+the workstation exposes the RPC, Service Control Manager and Scheduler
+interfaces; off it, nothing. Those are the interfaces PsExec and remote
+scheduled tasks rely on, which is how the attacker moved laterally in
+Capstone 02.
 
 ---
 
@@ -211,10 +208,9 @@ which is how the attacker moved laterally in Capstone 02.
 
 ### 5.1 A scan account instead of Domain Admin
 
-The easy route would have been to give Nessus the built-in domain
-Administrator. But Phase 13 flagged exactly that account as over-used (IAM-01),
-so I created a dedicated account that is only a local admin on the one
-workstation:
+Handing Nessus the built-in domain Administrator would have been the easy route.
+Phase 13 flagged that exact account as over-used (IAM-01), though, so I created a
+dedicated account that is local admin on the one workstation and nothing else:
 
 ```powershell
 # DC01
@@ -224,19 +220,19 @@ New-ADUser -Name "svc_nessus" -SamAccountName "svc_nessus" -UserPrincipalName "s
 Add-LocalGroupMember -Group Administrators -Member 'NIKOLA\svc_nessus'
 ```
 
-I confirmed it was enabled, had an expiring password, and was in no domain
-groups. The workstation's local Administrators group was now the disabled
-local Administrator, Domain Admins, and `svc_nessus`. In Nessus I added it as a
-Windows password credential for domain `NIKOLA`. I kept "never send in the
-clear" on and NTLMv1 off, ticked "Start the Remote Registry service," and left
-the admin-share and Server-service options off.
+The account came out enabled, with an expiring password and no domain group
+memberships. The workstation's local Administrators group was now the disabled
+local Administrator, Domain Admins, and `svc_nessus`. Nessus got it as a Windows
+password credential for domain `NIKOLA`. "Never send in the clear" stayed on,
+NTLMv1 stayed off, and "Start the Remote Registry service" was ticked. The
+admin-share and Server-service options were left off.
 
 ### 5.2 Run 1: Nessus never even tried to log in
 
-The first credentialed run (7:32-7:40 PM) showed Auth Fail and the same
-10 Info findings. The telling part was what was missing. Neither plugin 117887
-(patch checks worked) nor 21745 (patch checks failed) appeared, so Nessus
-never got far enough to attempt a login.
+The 7:32-7:40 PM run came back Auth Fail with the same 10 Info findings. What
+was missing told the story. Neither plugin 117887 (patch checks worked) nor
+21745 (patch checks failed) appeared, so Nessus never got far enough to attempt
+a login.
 
 | Check | Result |
 |---|---|
@@ -244,23 +240,23 @@ never got far enough to attempt a login.
 | `Get-Service LanmanServer` | Running, Automatic |
 | Firewall group "File and Printer Sharing" | **SMB-In disabled** in Domain, Private and Public |
 
-SMB-In being disabled on a workstation is a secure default, not a weakness, so I
-didn't want to simply turn on the built-in rule, which allows any address.
-Instead I allowed SMB from the scanner's IP only, on the Domain profile only
-(change **P14-C01**):
+SMB-In being disabled on a workstation is a secure default, not a weakness.
+Turning on the built-in rule would have opened SMB to any address, so I wrote a
+narrower one instead: the scanner's IP only, Domain profile only (change
+**P14-C01**):
 
 ```powershell
 New-NetFirewallRule -DisplayName "P14 Nessus Scanner SMB-In (192.168.56.115)" -Direction Inbound -Protocol TCP -LocalPort 445 -RemoteAddress 192.168.56.115 -Profile Domain -Action Allow -Description "Phase 14: credentialed scans from kali-lab Nessus only. Remove after phase."
 ```
 
-nmap from Kali then showed 445 open. To prove the rule really was scanner-only,
-I ran a negative test from DC01: `Test-NetConnection 192.168.56.114 -Port 445`
-came back `TcpTestSucceeded False`, even though ping worked.
+From Kali, nmap now showed 445 open. A negative test proved the rule really was
+scanner-only: from DC01, `Test-NetConnection 192.168.56.114 -Port 445` returned
+`TcpTestSucceeded False`, even though ping worked.
 
 ### 5.3 Run 2: logged in, but blind
 
-The second run (7:52-8:02 PM) got 18 findings and showed Nessus was now logging
-in, but it still couldn't do patch checks:
+Progress at 7:52-8:02 PM, but not enough. Nessus could now log in but still
+couldn't run patch checks:
 
 | Plugin | Output |
 |---|---|
@@ -269,27 +265,26 @@ in, but it still couldn't do patch checks:
 | 21745 OS Security Patch Assessment Failed | Could not connect to `\winreg`; KB `SMB/Registry/Enumerated` missing; systemroot share not identified |
 | 57608 **SMB Signing not required** | First real finding (Medium, CVSS 5.3) |
 
-`Get-Service RemoteRegistry` showed Stopped and **Disabled**, which is the
-Windows 10 default. Nessus can start a stopped service but not a disabled one.
-The "systemroot share not identified" line was just a knock-on effect of the
-registry failure, since `ADMIN$`, `C$` and `IPC$` were all present. So I set
-the service to Manual and left it stopped, so Nessus could start and stop it
-per scan (change **P14-C02**): `Set-Service RemoteRegistry -StartupType Manual`.
+`Get-Service RemoteRegistry` showed Stopped and **Disabled**, the Windows 10
+default. Nessus can start a stopped service but not a disabled one. The
+"systemroot share not identified" line was just a side effect of the registry
+failure, since `ADMIN$`, `C$` and `IPC$` were all present. Setting the service
+to Manual and leaving it stopped let Nessus start and stop it per scan (change
+**P14-C02**): `Set-Service RemoteRegistry -StartupType Manual`.
 
 ### 5.4 Run 3: the full picture
 
-The third run (8:22-8:35 PM) passed authentication, plugin 117887 reported
-patch assessment available, and the OS was finally identified correctly as
-Windows 10 Pro build 19045. The result was 5 Critical, 14 High, 2 Medium, 1 Low
-and about 108 Info. Across the three runs the story is simple: blocked, then
-logged in but blind, then a full view.
+The 8:22-8:35 PM run finally passed authentication. Plugin 117887 reported
+patch assessment available, and the OS was identified correctly as Windows 10
+Pro build 19045. The count was 5 Critical, 14 High, 2 Medium, 1 Low and about
+108 Info. Across three runs of the same scan: blocked, then logged in but blind,
+then a full view.
 
 ---
 
 ## 6. What It Found
 
-These are the run 3 findings above Info, with groups disabled so each plugin
-shows on its own:
+Run 3's findings above Info, with groups disabled so each plugin shows on its own:
 
 | Sev | CVSS | VPR | EPSS | Finding |
 |---|---:|---:|---:|---|
@@ -316,7 +311,7 @@ shows on its own:
 | Medium | 4.8 | 7.9 | 0.0485 | KB5078885 (Mar 2026) |
 | Low | - | - | - | Microsoft Windows 10 22H2 SEoL |
 
-Nessus's Remediations tab boiled this down to three actions: the October 2026
+The Remediations tab boiled all of that down to three actions: the October 2026
 .NET Framework updates (43 vulnerabilities), installing KB5126657 (12), and
 upgrading the Splunk Universal Forwarder.
 
@@ -328,52 +323,53 @@ upgrading the Splunk Universal Forwarder.
 | KB5082200 (plugin 306450) | 7.8 (local) | 9.2 | **0.77** | Yes, Functional | **2026-05-12, 2026-08-21** | 3-6 months |
 | CVE-2013-3900 (plugin 166555) | 8.8 | 7.6 | 0.45 | Yes, High | **2022-07-10** | about 4.5 years |
 
-This is where ranking by CVSS alone would have misled me. KB5082200 is only a
-7.8, and a local bug at that, but it's on CISA's known-exploited list and has
-the highest exploitation probability on the host (0.77). That puts it ahead of
-several 9.8s nobody has been seen exploiting. The scores also disagree with each
-other. VPR's notes for that same update say "Threat Sources: No recorded
-events," while EPSS rates it 77%, so no single number is enough on its own.
-CVE-2013-3900 is my favourite oddity: a 2013 bug that's been on KEV since 2022
-and stays open on fully patched machines, because Microsoft made the fix an
-opt-in registry setting rather than part of any update.
+Ranking by CVSS alone would have misled me here. KB5082200 is only a 7.8, and a
+local bug at that, but it sits on CISA's known-exploited list with the highest
+exploitation probability on the host (0.77). That puts it ahead of several 9.8s
+nobody has been seen exploiting. The scoring systems don't always agree, either.
+VPR's notes for that same update say "Threat Sources: No recorded events," while
+EPSS puts it at 77%, so no single number is enough on its own.
+
+My favourite oddity is CVE-2013-3900: a 2013 bug, on KEV since 2022, that stays
+open on fully patched machines. Microsoft made the fix an opt-in registry
+setting instead of shipping it in an update, so patching alone never closes it.
 
 ### 6.2 Why the patches were missing
 
-Both cumulative-update findings reported `ntoskrnl.exe` at 10.0.19041.6456, so I
-checked the real build on the host:
+Both cumulative-update findings reported `ntoskrnl.exe` at 10.0.19041.6456. The
+registry holds the real build:
 
 ```powershell
 Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' | Select ProductName,DisplayVersion,CurrentBuild,UBR
 ```
 
-It came back Windows 10 Pro, 22H2, build 19045, UBR 6466. Build 19045.6466 is
-KB5071959, the November 11, 2025 out-of-band update. (I first guessed 6456 from
-the file version, which was wrong. The registry is what counts.) This machine
-hasn't had a cumulative update in a year.
+Windows 10 Pro, 22H2, build 19045, UBR 6466. My first guess from the file
+version was 6456, which was wrong. Build 19045.6466 is KB5071959, the November
+11, 2025 out-of-band update. A year without a cumulative update.
 
-Windows Update itself told me why: "Your version of Windows has reached the end
-of support," and "Your PC doesn't currently meet the minimum system requirements
-to run Windows 11." I didn't want to take "nothing available" on faith, so I
-searched for updates through the Windows Update Agent API without installing
-anything. It returned 0 updates with `ResultCode 2` (succeeded), using Windows
-Update directly (no WSUS), and `www.catalog.update.microsoft.com:443` was
-reachable. So the zero was real, not an offline result.
+Windows Update itself gave the reason: "Your version of Windows has reached the
+end of support," and "Your PC doesn't currently meet the minimum system
+requirements to run Windows 11." Taking "nothing available" on faith felt too
+easy, so I searched for updates through the Windows Update Agent API without
+installing anything. It returned 0 updates with `ResultCode 2` (succeeded),
+straight from Windows Update (no WSUS), with
+`www.catalog.update.microsoft.com:443` reachable. The zero was real, not an
+offline result.
 
-One trap I nearly fell into: `Get-HotFix` showed install dates in August and
-September 2026, which looks recent. Those are the dates this VM installed
-updates while I was building the lab, not when Microsoft released them. An
-install date tells you nothing about how current a machine is.
+`Get-HotFix` nearly fooled me. Its install dates in August and September 2026
+look recent, but they're when this VM installed updates during the lab build,
+not when Microsoft released them. An install date says nothing about how
+current a machine is.
 
-So the root cause of 12 of the findings is the one Nessus rated **Low**:
-"Windows 10 22H2 SEoL." The 2026 updates are Extended Security Update releases
-this machine can't receive.
+That makes the root cause of 12 findings the one Nessus rated **Low**: "Windows
+10 22H2 SEoL." The 2026 updates are Extended Security Update releases this
+machine can't receive.
 
 ---
 
 ## 7. Deciding What to Do
 
-This is a high-criticality finance workstation, so here's how I ranked things:
+On a high-criticality finance workstation, the ranking came out like this:
 
 | Priority | Action | Findings | Why | Decision |
 |---|---|---|---|---|
@@ -388,29 +384,27 @@ This is a high-criticality finance workstation, so here's how I ranked things:
 
 ## 8. The Fixes
 
-I took a `Phase14-Pre-Remediation` snapshot of the workstation before touching
-anything.
+Nothing got touched until the workstation had a `Phase14-Pre-Remediation`
+snapshot.
 
 ### 8.1 P14-C03: CVE-2013-3900
 
-The fix is a registry value in two places. The original Microsoft advisory
-showed it as a string, but their later clarification says it must be a
-**REG_DWORD**, so I set it that way:
+Two registry paths, one value. Microsoft's original advisory showed it as a
+string, but their later clarification says it must be a **REG_DWORD**:
 
 ```powershell
 $paths = 'HKLM:\Software\Microsoft\Cryptography\Wintrust\Config','HKLM:\Software\Wow6432Node\Microsoft\Cryptography\Wintrust\Config'
 foreach ($p in $paths) { if (!(Test-Path $p)) { New-Item -Path $p -Force | Out-Null }; New-ItemProperty -Path $p -Name EnableCertPaddingCheck -Value 1 -PropertyType DWord -Force | Out-Null }
 ```
 
-Both paths read back as value 1, type DWord. The side effect I accepted is that
-binaries with non-standard padded signatures will now show as unsigned.
+Both paths read back as value 1, type DWord. The accepted side effect: binaries
+with non-standard padded signatures now show as unsigned.
 
 ### 8.2 P14-C04: SMB signing through Group Policy
 
-Phase 13 taught me to change a setting where it's actually controlled, so I
-didn't flip this on the workstation by hand. I made a GPO and linked it only to
-the Workstations OU, since domain controllers already require signing by
-default:
+Phase 13 taught me to change a setting where it's actually controlled, so a
+manual change on the workstation was out. A new GPO went onto the Workstations OU
+only, since domain controllers already require signing by default:
 
 ```powershell
 $gpo = "P14 - Workstation SMB Signing Required"
@@ -420,7 +414,7 @@ Set-GPRegistryValue -Name $gpo -Key "HKLM\SYSTEM\CurrentControlSet\Services\Lanm
 New-GPLink -Name $gpo -Target "OU=Workstations,OU=SOC-Lab,DC=nikola,DC=local"
 ```
 
-I checked both ends:
+Both ends checked out:
 
 | Layer | Evidence |
 |---|---|
@@ -429,16 +423,15 @@ I checked both ends:
 
 ### 8.3 P14-C05: Splunk Universal Forwarder 10.4.0 to 10.4.6
 
-The workstation was running forwarder 10.4.0 (build f798d4d49089). This is the
-agent carrying my Phase 9 and Phase 12 tuning, like `current_only` and the
-Sysmon settings, so I backed up the config first to
+This agent carries my Phase 9 and Phase 12 tuning, like `current_only` and the
+Sysmon settings, so the config went into a backup first:
 `C:\SOC-Lab\Phase14\UF-backup-<timestamp>` (inputs, outputs, server and
-authentication .conf).
+authentication .conf). The installed version was 10.4.0 (build f798d4d49089).
 
-Splunk's download page defaulted to 10.6.2.5, but I picked 10.4.6 from Previous
-Releases to stay on the same 10.4 line as my Splunk server. Before installing,
-I compared the installer against the vendor's `.sha512` file in PowerShell, and
-it matched (`c80ae1b0...`). Then I upgraded in place:
+Splunk's download page defaulted to 10.6.2.5. I went to Previous Releases and
+picked 10.4.6 instead, to stay on the same 10.4 line as my Splunk server. Before
+installing, PowerShell compared the installer against the vendor's `.sha512`
+file, and it matched (`c80ae1b0...`). Then came the in-place upgrade:
 
 ```powershell
 $msi = 'C:\SOC-Lab\Phase14\splunkforwarder-10.4.6-9074c80013a8-windows-x64.msi'
@@ -453,14 +446,15 @@ $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" AGREETOLICENSE=Yes /qu
 | inputs.conf / outputs.conf / authentication.conf | Identical to backup |
 | server.conf | One line **added** by the upgrade (`allowed_unarchive_commands`); nothing removed or changed |
 
-What I haven't checked yet is that events still reach Splunk after the upgrade,
-because `splunk-soc` wasn't running. That's on the open-items list.
+Still unverified: that events reach Splunk after the upgrade. `splunk-soc`
+wasn't running, so that check is on the open-items list.
 
 ---
 
 ## 9. The Risk Exception
 
-I couldn't patch 17 of the findings, so I wrote them up the way I would at work:
+Seventeen findings couldn't be patched, so they got the write-up a real
+workplace would expect:
 
 | Field | Entry |
 |---|---|
@@ -476,8 +470,7 @@ I couldn't patch 17 of the findings, so I wrote them up the way I would at work:
 
 ## 10. Proving It Worked
 
-I ran the credentialed scan once more on Nov 30 (8:16-8:30 PM, run 4,
-authentication passed):
+Run 4 went out on Nov 30, 8:16-8:30 PM, and authentication passed again:
 
 | Finding | Run 3 | Run 4 | Result |
 |---|---|---|---|
@@ -488,21 +481,21 @@ authentication passed):
 | Windows 10 22H2 SEoL (Low) | 1 | 1 | Root cause, as expected |
 | **Total above Info** | **22** (5C / 14H / 2M / 1L) | **18** (4C / 12H / 1M / 1L) | **Down 4, exactly as predicted** |
 
-The Remediations tab went from three actions to two, with Splunk gone. One thing
-I noticed but didn't chase: the .NET item's vulnerability count dropped from 43
-to 25 even though I hadn't touched .NET. Most likely Nessus updated its plugins
-in the background between runs (the same update that caused the "API Disabled"
-issue in Section 12). It doesn't change any conclusion.
+The Remediations tab dropped from three actions to two, with Splunk gone. Oddly,
+the .NET item's vulnerability count fell from 43 to 25 without any .NET change.
+A background plugin update between runs is the likely cause (the same update
+behind the "API Disabled" issue in Section 12). It doesn't change any
+conclusion, so I left it alone.
 
 ---
 
 ## 11. Scanning the Domain Controller
 
-As a last step I ran an uncredentialed scan of DC01 (P14-04, Nov 30,
-8:44-8:59 PM). A quick nmap first showed 53, 88, 135, 389, 445, 636 and 3268
-open and 3389 filtered. Nessus found 30 findings, all Info, and 12 open ports.
-That's a normal DC footprint: DNS, Kerberos, RPC, LDAP and LDAPS, Global
-Catalog, SMB, NTP and WinRM.
+DC01 got an uncredentialed scan to finish (P14-04, Nov 30, 8:44-8:59 PM). A
+quick nmap beforehand showed 53, 88, 135, 389, 445, 636 and 3268 open and 3389
+filtered. Nessus reported 30 findings, all Info, across 12 open ports: DNS,
+Kerberos, RPC, LDAP and LDAPS, Global Catalog, SMB, NTP and WinRM. A normal DC
+footprint.
 
 | What I saw | What it means |
 |---|---|
@@ -513,16 +506,15 @@ Catalog, SMB, NTP and WinRM.
 | OS Security Patch Assessment Not Available | **"No vulnerabilities" here does not mean patched.** The patch level is simply unknown |
 
 A credentialed DC scan would mean giving the scan account DC admin rights, which
-goes against the Phase 13 least-privilege work. I've left it as a design
-decision for later rather than doing it casually.
+cuts against the whole point of Phase 13. That's a design decision for later,
+not something to do casually.
 
 ### 11.1 What the scan looked like from the SOC's side
 
-This was the most interesting part of the phase for me. I went into DC01's
-Security log for the scan window and pulled every event that referenced the
-scanner's IP (192.168.56.115). There were 41 successful logons (4624) and 19
-failed ones (4625). Breaking them down by user name, logon type, authentication
-package and failure reason, parsed from each event's XML:
+This turned out to be the most interesting part of the phase. DC01's Security
+log for the scan window held 41 successful logons (4624) and 19 failed ones
+(4625) from the scanner's IP (192.168.56.115). Parsing each event's XML for user
+name, logon type, authentication package and failure reason gave this:
 
 | Count | Event | TargetUserName | Logon type | Auth | SubStatus |
 |---:|---|---|---|---|---|
@@ -530,50 +522,51 @@ package and failure reason, parsed from each event's XML:
 | 18 | 4625 | `$` | 3 | NTLM | `0xc0000064` (user name does not exist) |
 | 1 | 4625 | `${jndi:ldap://log4shell-smb-...w.nessus.org/nessus}` | 3 | NTLM | `0xc0000064` |
 
-The 41 "successful logons" were all anonymous null sessions, which is Nessus
-enumerating what SMB and RPC reveal without an account, not anyone using
-credentials. The 18 failures were probes with a junk user name (`$`) that failed
-as "no such user." And one failed logon had a Log4Shell (CVE-2021-44228) JNDI
-string as its user name, with a callback address under `nessus.org`. Nessus puts
-that string somewhere it expects to be logged, then waits to see if any
-vulnerable Java/Log4j component downstream processes the log and calls home.
-So the real target of that check isn't the DC, it's the log pipeline. DC01's
-Security log, and anything that ingests it, now contains a JNDI string.
+None of the 41 "successful logons" used credentials. All were anonymous null
+sessions, Nessus seeing what SMB and RPC reveal without an account. The 18
+failures were probes with a junk user name (`$`) that failed as "no such user."
+And one failed logon had a Log4Shell (CVE-2021-44228) JNDI string as its user
+name, with a callback address under `nessus.org`.
 
-So one 15-minute **uncredentialed** scan left anonymous logons, user-name
-probing and what any SIEM rule would read as a Log4Shell exploitation attempt on
-the domain controller. Without context, that's a textbook escalation. What
+That last one is clever. Nessus plants the string somewhere it expects to be
+logged, then waits to see whether any vulnerable Java/Log4j component downstream
+processes the log and calls home. The real target isn't the DC, it's the log
+pipeline. DC01's Security log, and anything that ingests it, now contains a JNDI
+string.
+
+So a single 15-minute **uncredentialed** scan left anonymous logons, user-name
+probing, and what any SIEM rule would read as a Log4Shell exploitation attempt
+on the domain controller. Without context, that's a textbook escalation. What
 closes it is the context: the source is the authorized scanner, the timing
 matches the documented scan window, and the callback domain belongs to the
 vendor. That's why real teams keep a scanner IP allowlist and a published scan
 schedule. The goal is to auto-close these alerts with that evidence, not to
-switch the detections off (which ties back to my Phase 9 detection work).
+switch the detections off, which ties back to my Phase 9 detection work.
 
 ---
 
 ## 12. Things That Went Wrong Along the Way
 
-**IAM-11 recorded but never applied** (Section 2.2). Found because a password
-prompt I expected never appeared, and proven with replication metadata by
-comparing that account's last write with the others changed the same night.
+**IAM-11 recorded but never applied** (Section 2.2). A password prompt that
+never appeared was the clue. Replication metadata was the proof: that account's
+last write predated every other change made the same night.
 
 **Kali's host-only profile on the wrong interface** (Section 2.3). The Phase 1
-caveat came true. It's fixed permanently by binding the profile to `eth1`.
+caveat came true. Binding the profile to `eth1` fixed it permanently.
 
-**Credentialed scan failures** (Section 5). SMB was filtered, so I added a
-scanner-only rule. Remote Registry was disabled, so I set it to Manual. And I
-misread the DCE output as showing 445 open, which I corrected against the SYN
-scanner results.
+**Credentialed scan failures** (Section 5). Three problems, in order: SMB
+filtered (a scanner-only firewall rule fixed it), Remote Registry disabled (set
+to Manual), and my misreading of the DCE output as showing 445 open (corrected
+against the SYN scanner results).
 
-**"API Disabled" in the Nessus web UI.** Nessus updated itself in the background
-while Kali was off, and Firefox kept serving an old cached copy of the interface
-that the new backend rejected. A hard refresh and clearing Firefox's cached
-files (keeping cookies) fixed it with no service restart.
+**"API Disabled" in the Nessus web UI.** Nessus had updated itself in the
+background while Kali was off, and Firefox kept serving an old cached copy of the
+interface that the new backend rejected. A hard refresh plus clearing Firefox's
+cached files (cookies kept) fixed it without restarting the service.
 
-**The "0 updates" result.** The Windows Update search came back almost
-instantly, which made me suspicious. I checked the result code, the update
-source and that Microsoft's catalog was reachable before I trusted it
-(Section 6.2).
+**The "0 updates" result.** An update search that finishes almost instantly is
+suspicious, so the result code, the update source, and reachability to
+Microsoft's catalog all got checked before I trusted it (Section 6.2).
 
 ---
 
@@ -589,8 +582,8 @@ source and that Microsoft's catalog was reachable before I trusted it
 | P14-C05 | Splunk UF 10.4.0 -> 10.4.6 | Workstation | Fix | Restore `Phase14-Mid-Remediation` snapshot | **Kept** |
 | (pre-flight) | IAM-11 re-applied; `soc.analyst1` password changed | DC01 | Fix (Phase 13 carry-over) | - | **Kept** |
 
-Once scanning was done, I removed everything that only existed to let Nessus
-in, then checked it was really gone:
+Everything that existed only to let Nessus in came back out once scanning was
+done, and each removal was checked:
 
 | Check | Result |
 |---|---|
@@ -609,32 +602,36 @@ Snapshots from this phase: `Phase14-Pre-Scan`, `Phase14-Nessus-Installed`,
 
 ## 14. Still Open
 
-DC01's licence needs another rearm before about Dec 8 at 8:34 PM (4 rearms
-left), and the Nessus licence runs out Dec 29 (2 of 5 hosts used). I still need
-to confirm that workstation events reach Splunk after the forwarder upgrade.
-`splunk-soc` itself runs Splunk Enterprise 10.4.0 and is probably affected by
-the same Splunk advisories. It wasn't scanned, so it's a candidate for a Linux
-credentialed scan. A credentialed DC scan is waiting on a decision about
-DC-admin scan rights. I'd also recommend disabling LLMNR by GPO, restricting
-WinRM, and adding a scanner allowlist in the SIEM. The Windows 10 exception gets
-reviewed before Capstone 03, and DC01 and the workstation go back to 4 GB of RAM
-at closeout. Everything carried over from Phase 13, Phase 12, Checkpoint 01 and
-Capstone 02 is still open as well.
+Two clocks are running. DC01 needs another rearm before about Dec 8 at 8:34 PM
+(4 rearms left), and the Nessus licence expires Dec 29 (2 of 5 hosts used).
+
+On the Splunk side, events from the workstation still need confirming after the
+forwarder upgrade. `splunk-soc` itself runs Splunk Enterprise 10.4.0, is probably
+affected by the same advisories, and hasn't been scanned, which makes it a good
+candidate for a Linux credentialed scan.
+
+A credentialed DC scan is waiting on a decision about DC-admin scan rights. On
+the hardening list: disable LLMNR by GPO, restrict WinRM to admin hosts, and add
+a scanner allowlist in the SIEM. The Windows 10 exception gets reviewed before
+Capstone 03, and DC01 and the workstation go back to 4 GB of RAM at closeout.
+Everything carried over from Phase 13, Phase 12, Checkpoint 01 and Capstone 02 is
+still open as well.
 
 ---
 
 ## 15. What I Can Do Now
 
-I can deploy a scanner and plan scans around licence and feed limits. I can
-tell a scan that found nothing because the host is clean from one that found
-nothing because it couldn't see in, and fix the access path without weakening
-the target. I rank findings on exploitation evidence and asset value rather than
-CVSS alone, and I verify patch level and update availability directly instead of
-trusting install dates. I fix things where they're actually controlled and check
-both the source and the result. When something can't be patched, I write a
-proper risk exception. I prove the fix with a rescan and roll back any temporary
-access. And I now know what my own scanner looks like in the SIEM, which matters
-just as much on the SOC side.
+Planning scans around licence and feed limits is now routine, and so is telling
+a scan that found nothing because the host is clean from one that found nothing
+because it couldn't see in. Fixing that access path without weakening the target
+takes a scoped rule and a negative test, not a wide-open firewall. Findings get
+ranked on exploitation evidence and asset value rather than CVSS alone, and
+patch level gets verified directly instead of trusted from install dates. Fixes
+go in where the setting is actually controlled, with both the source and the
+result checked. When something can't be patched, it gets a proper risk
+exception. A rescan proves the fix, and temporary access comes back out. And
+having seen what my own scanner looks like in the SIEM, I'd recognize it from
+the SOC side too.
 
 ---
 
