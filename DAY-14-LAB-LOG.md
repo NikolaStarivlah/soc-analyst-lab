@@ -631,7 +631,6 @@ Snapshots: `Phase14-Pre-Scan`, `Phase14-Nessus-Installed`,
 - DC01 credentialed scan - needs a DC-admin design decision.
 - Recommend: disable LLMNR by GPO; restrict WinRM; scanner allowlist in SIEM.
 - Windows 10 end-of-support exception - review before Capstone 03.
-- Add an erratum to DAY-13 Section 7.5 (IAM-11).
 - Restore DC01 and workstation RAM to 4 GB (done at closeout).
 - Carried: Phase 13 controlled-change items (IAM-01/02/05/08, Domain Admins on
   endpoint), Phase 12 logging gaps, forwarder bookmark defect, Checkpoint 01 and
