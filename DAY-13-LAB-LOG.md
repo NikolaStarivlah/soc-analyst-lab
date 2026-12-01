@@ -6,6 +6,10 @@
 
 **Track 3 - Endpoint and Identity Investigation**
 
+> **Erratum (Nov 30, 2026):** the IAM-11 change in Section 7.5 was logged
+> but did not apply. It was found and re-applied during Phase 14. See the
+> note at the end of Section 7.5.
+
 ## Completion Summary
 
 Phase 13 was a defensive identity and access management review of the
@@ -80,12 +84,15 @@ instructions. It used placeholder identities that do not exist here - the same
 situation as Phases 6 and 12. I followed its scope and finding structure but
 collected the real state of this domain before rating anything.
 
-This lab 
+| Guide value | This lab |
 |---|---|
-`NIKOLA` / `nikola.local` 
-`HTTP/webapp.nikola.local` 
-`DESKTOP-BN86O9N\Nikola` (Phase 1 setup account) |
+| `MAJEED` / `majeed.local` | `NIKOLA` / `nikola.local` |
+| `HTTP/webapp.majeed.local` | `HTTP/webapp.nikola.local` |
+| `mmajeed` (named local admin) | `DESKTOP-BN86O9N\Nikola` (Phase 1 setup account) |
+| `svc_sql` | Does not exist. The same risk (non-expiring service password) was found on `svc_legacy` and `svc_web` |
 
+I did not create `svc_sql` just to remediate it. That would have turned the
+review into a reenactment of someone else's results.
 
 | System | Role | Address |
 |---|---|---|
@@ -249,7 +256,7 @@ to be useful evidence:
 | IAM-08 | `svc_legacy` and `svc_web` enabled but have never authenticated | Medium | Document | Ownership review |
 | IAM-09 | `test.employee1` enabled after earlier labs | Low/Medium | Remediate | **Remediated** |
 | IAM-10 | Broad endpoint local admin membership (`Nikola`, Domain Admins) | High | Partial | **Partially remediated** |
-| IAM-11 | `soc.analyst1` (standard user) `PasswordNeverExpires=True` - *not in guide* | Low/Medium | Remediate | **Remediated** |
+| IAM-11 | `soc.analyst1` (standard user) `PasswordNeverExpires=True` - *not in guide* | Low/Medium | Remediate | **Remediated** (see erratum, Section 7.5) |
 
 **Documentation note (not a finding):** Phase 10 `IT Admins` membership
 discrepancy - Section 9.1.
@@ -501,6 +508,19 @@ Set-ADUser -Identity soc.analyst1 -PasswordNeverExpires $false
 At that date Windows will prompt for a new password, which must meet the new
 12-character minimum.
 
+> **Erratum (added Nov 30, 2026, during Phase 14):** this change was recorded
+> here but never applied. The Phase 14 pre-flight found `soc.analyst1` still
+> `PasswordNeverExpires=True`. AD replication metadata showed its
+> `userAccountControl` was last written on 9/29/2026 at 4:48:44 PM (version 4),
+> while the other Phase 13 account changes show writes on 10/7/2026. The
+> "after" row above therefore does not reflect the live account, and the
+> 11/10/2026 expiry never took effect. The fix was re-applied on 11/28/2026,
+> the password was changed at 9:10:27 PM (new expiry 1/9/2027), and the result
+> was validated with Event 4723, the AD fields, and `net user`. Lesson: re-query
+> the live object after every change, and check replication metadata when a
+> logged change and the live state disagree. See `DAY-14-LAB-LOG.md`,
+> Section 2.2.
+
 ## 7.6 IAM-10 - Remove Named Local Admin
 
 Run on `DESKTOP-BN86O9N`:
@@ -533,7 +553,8 @@ Add-LocalGroupMember -Group Administrators -Member 'DESKTOP-BN86O9N\Nikola'
 5. Minimum password length 7 -> 12 (GPO).
 6. Account lockout threshold 0 -> 5 (GPO).
 7. Lockout duration and reset window -> 15 minutes (GPO).
-8. `soc.analyst1` `PasswordNeverExpires` -> False.
+8. `soc.analyst1` `PasswordNeverExpires` -> False. *(Did not apply in Phase 13;
+   re-applied 11/28/2026 - see the Section 7.5 erratum.)*
 9. `Nikola` removed from endpoint local Administrators.
 
 That is nine changes across six remediation areas: service-account
