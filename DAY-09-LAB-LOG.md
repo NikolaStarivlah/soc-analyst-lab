@@ -1,18 +1,24 @@
 # Phase 9 Detailed Lab Log — Detection Engineering and Rule Tuning
 
+**Author:** Nikola Starivlah
+
+## Status
+**Completed — September 16, 2026**
+
 ## Completion Summary
 
-Phase 9 moved my SOC home lab from manual investigation (Phase 8) into
-detection engineering. I converted investigation ideas into six scheduled
-Splunk alerts, safely generated controlled endpoint behavior for each,
-confirmed which telemetry sources could support each rule, documented
-severity and false positives, and tuned a noisy network detection so verified
-benign traffic did not create unnecessary analyst work. Mid-phase, a Sysmon
-telemetry pipeline failure surfaced that was not anticipated by the reference
-roadmap I was following — I root-caused it to a genuine, documented Splunk
-Universal Forwarder defect rather than a misconfiguration on my part, fixed
-its practical impact, and hardened every detection search against its
-residual behavior.
+Phase 8 was about finding things by hand. This phase turned those
+investigation ideas into detection engineering: six scheduled Splunk alerts,
+each tested with safely generated endpoint behavior, each checked against the
+telemetry that could actually support it, and each documented with severity
+and false positives. A noisy network detection also got tuned so verified
+benign traffic stopped creating unnecessary analyst work.
+
+Halfway through, the Sysmon telemetry pipeline broke in a way the roadmap I was
+following never anticipated. I traced it to a genuine, documented Splunk
+Universal Forwarder defect rather than a misconfiguration on my part, fixed its
+practical impact, and hardened every detection search against what was left of
+it.
 
 ### Final Deliverables
 
@@ -30,20 +36,20 @@ residual behavior.
 
 # 1. Objective and Detection Workflow
 
-Phase 8 focused on investigation:
+Phase 8's workflow was investigation:
 
 ```text
 Event happens → Search evidence → Analyze context → Assign verdict
 ```
 
-Phase 9 focused on repeatable detection logic:
+This phase's workflow is repeatable detection logic:
 
 ```text
 Select behavior → Confirm telemetry → Generate safe test activity
 → Detect evidence → Save alert → Tune noise → Document tradeoff
 ```
 
-Roadmap requirement:
+The roadmap asked for:
 
 ```text
 6 detections
@@ -67,8 +73,8 @@ Roadmap requirement:
 
 ## Sysmon Availability Check
 
-Before building any rules, I inventoried the Sysmon Event IDs actually
-present in Splunk, rather than assuming the roadmap's list applied unchanged.
+Before writing a single rule, I inventoried the Sysmon Event IDs actually
+present in Splunk instead of assuming the roadmap's list applied unchanged.
 
 | Sysmon Event ID | Meaning | Available |
 |---:|---|---|
@@ -83,13 +89,13 @@ present in Splunk, rather than assuming the roadmap's list applied unchanged.
 | `255` | Sysmon error/status | Yes (not used this phase) |
 | `10` | Process Access | **No** |
 
-Windows Security telemetry was also confirmed available, including Event ID
-`4732` for members added to a security-enabled local group.
+Windows Security telemetry was there too, including Event ID `4732` for
+members added to a security-enabled local group.
 
-This inventory confirmed every telemetry source the six planned detections
-needed was present, and that Event ID `10` (required for LSASS access
-detection) was genuinely absent — avoiding a telemetry rabbit hole before it
-started.
+That inventory paid off immediately. Every source the six planned detections
+needed was present, and Event ID `10`, which LSASS access detection depends on,
+was genuinely missing. Knowing that up front avoided a telemetry rabbit hole
+before it started.
 
 ---
 
@@ -97,18 +103,17 @@ started.
 
 ## Problem
 
-While validating DET-001, a single controlled test action — one execution of
-an encoded PowerShell command, confirmed by one printed output line — appeared
-in Splunk as **17 duplicate rows**, all sharing an identical timestamp,
-command line, and `EventRecordID`. Minutes later the count had grown to 21,
-then 113. A whole-channel audit showed the Sysmon Operational channel had
-indexed **3,460,008** events against a real event ceiling
-(`max(EventRecordID)`) of only **32,336** — an average duplication factor of
-roughly 100x across the entire channel.
+It started while validating DET-001. One controlled test action, a single
+encoded PowerShell run confirmed by one printed output line, showed up in
+Splunk as **17 duplicate rows**, all with the same timestamp, command line, and
+`EventRecordID`. Minutes later it was 21, then 113. A whole-channel audit made
+the scale clear: the Sysmon Operational channel had indexed **3,460,008**
+events against a real event ceiling (`max(EventRecordID)`) of only
+**32,336**, roughly 100x duplication across the entire channel.
 
 ## Investigation Timeline
 
-Each hypothesis was tested against direct evidence before moving to the next:
+Each hypothesis had to survive direct evidence before I moved on to the next:
 
 | # | Hypothesis | Test | Result |
 |---|---|---|---|
@@ -124,7 +129,7 @@ Each hypothesis was tested against direct evidence before moving to the next:
 | 10 | Windows caught this as a standard AppCrash | `Get-WinEvent` for Application log Event ID 1000 | Ruled out — no AppCrash event ever recorded |
 | 11 | Known, external Splunk defect | Cross-referenced the exact symptom against Splunk's own community forums | **Confirmed** — independently reported across multiple organizations, Universal Forwarder versions 7.x–10.x, tied to `current_only=0` |
 
-The direct trigger, found in `splunkd.log` at `ERROR` level:
+The direct trigger turned up in `splunkd.log` at `ERROR` level:
 
 ```text
 WinEventLogChannel::queryEvtChannel: Unable to set seek position to the given bookmark
@@ -132,21 +137,21 @@ WinEventLogChannel::queryEvtChannel: Unable to set seek position to the given bo
 
 ## Root Cause
 
-**Enabling condition:** an 11-day idle gap between lab sessions left the
-forwarder's live-tail checkpoint frozen (`RecordId=18827`, filesystem
-`LastWriteTime` of Sept 4). With the Sysmon log capped at 64 MB, activity on
-resuming the VM was enough to wrap the log past that stale bookmark, producing
-the seek failure above.
+Two things combined. The enabling condition was an 11-day idle gap between lab
+sessions, which left the forwarder's live-tail checkpoint frozen
+(`RecordId=18827`, filesystem `LastWriteTime` of Sept 4). With the Sysmon log
+capped at 64 MB, the activity after resuming the VM was enough to wrap the log
+past that stale bookmark, which produced the seek failure above.
 
-**Underlying defect:** once that seek fails, the input falls back to a
-backward bookmark-reconstruction scan that is itself unstable in this Splunk
-version — the `splunk-winevtlog.exe` helper process dies and restarts every
-1–2 minutes without saving real progress, so the same window of recent
-history gets re-forwarded on every cycle, indefinitely.
+The underlying defect is what happens next. Once the seek fails, the input
+falls back to a backward bookmark-reconstruction scan that is itself unstable
+in this Splunk version. The `splunk-winevtlog.exe` helper process dies and
+restarts every 1–2 minutes without saving real progress, so the same window of
+recent history gets re-forwarded on every cycle, forever.
 
-**Explicitly ruled out:** Windows activation status, antivirus, and any
-Phase 8 configuration change. Phase 8's fixes never touched `current_only` —
-it was silently inheriting Splunk's own default of `0`.
+Three things were explicitly ruled out: Windows activation status, antivirus,
+and any Phase 8 configuration change. Phase 8's fixes never touched
+`current_only`; it was silently inheriting Splunk's own default of `0`.
 
 ## Fix Applied
 
@@ -159,32 +164,31 @@ it was silently inheriting Splunk's own default of `0`.
 
 ## Result
 
-A fresh, isolated encoded-PowerShell test after the fix produced exactly one
-clean event. The helper process still restarts occasionally (~5 minutes
+After the fix, a fresh, isolated encoded-PowerShell test produced exactly one
+clean event. The helper process still restarts now and then (~5 minutes
 instead of ~1–2), but each restart now costs at most one small duplicate
-instead of a runaway re-scan. Every detection search from this point forward
-was built with `dedup EventRecordID` (or `dedup _raw` for Security-log
-searches) to guarantee accurate reporting regardless of this residual
-behavior. Scheduled alerts are unaffected in practice, since `Trigger Mode =
-Once` fires a single alert per run regardless of duplicate row count.
+instead of a runaway re-scan. From here on, every detection search uses
+`dedup EventRecordID` (or `dedup _raw` for Security-log searches), so the
+reporting stays accurate whatever the residual behavior does. Scheduled alerts
+aren't affected in practice, since `Trigger Mode = Once` fires one alert per
+run no matter how many duplicate rows come back.
 
 ## Lesson Carried Forward
 
-Splunk's `WinEventLog` input defaults to `current_only = 0`. Combined with a
-documented, still-unpatched defect in its historical-backfill helper process,
-any idle period between lab sessions can trigger runaway duplicate ingestion
-once the live-tail checkpoint goes stale and the underlying event log wraps
-past it. **Going forward, starting with Phase 10's Active Directory forwarding
-setup:** set `current_only = 1` on every `[WinEventLog://...]` stanza at
-initial configuration, and size event logs generously (256 MB+) as
-defense-in-depth.
+Splunk's `WinEventLog` input defaults to `current_only = 0`. Put that together
+with a documented, still-unpatched defect in the historical-backfill helper, and
+any idle period between lab sessions can set off runaway duplicate ingestion
+once the live-tail checkpoint goes stale and the event log wraps past it. So
+**from Phase 10's Active Directory forwarding setup onward**, every
+`[WinEventLog://...]` stanza gets `current_only = 1` at initial configuration,
+and event logs get sized generously (256 MB+) as defense-in-depth.
 
 ---
 
 # 4. Alert Configuration Standard
 
-Each validated detection was saved in Splunk as a private scheduled alert
-using a consistent configuration:
+Every validated detection was saved in Splunk as a private scheduled alert with
+the same configuration:
 
 | Alert Setting | Value |
 |---|---|
@@ -203,9 +207,9 @@ All six alerts were confirmed enabled after saving.
 # 5. DET-001 — Encoded PowerShell Execution
 
 ## Why It Matters
-Encoded PowerShell can hide the readable intent of a command line — a common
-technique worth investigating, though also used legitimately by
-administrators and automation.
+Encoding can hide what a PowerShell command line really does. That makes it a
+technique worth investigating, even though administrators and automation use
+it legitimately too.
 
 ## Data Source
 ```text
@@ -237,10 +241,10 @@ index=main host=DESKTOP-BN8O9N sourcetype="XmlWinEventLog:Microsoft-Windows-Sysm
 ```
 
 ## Result and Verdict
-Splunk matched one distinct event (`EventRecordID 33131`) from
-`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe` under the known
-lab user, after `dedup` was added to guard against the ingestion issue
-documented in Section 3.
+With `dedup` added to guard against the ingestion issue in Section 3, Splunk
+matched one distinct event (`EventRecordID 33131`) from
+`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe` under the known lab
+user.
 
 | Item | Decision |
 |---|---|
@@ -255,9 +259,9 @@ documented in Section 3.
 # 6. DET-002 — Registry Run Key Persistence
 
 ## Why It Matters
-Run/RunOnce registry values can auto-launch software at logon. Malware abuses
-this for persistence; legitimate software also uses it, making context
-important.
+Run/RunOnce registry values can launch software automatically at logon.
+Malware abuses that for persistence, but legitimate software uses it too, so
+context decides everything.
 
 ## Data Source
 ```text
@@ -287,8 +291,8 @@ index=main host=DESKTOP-BN8O9N sourcetype="XmlWinEventLog:Microsoft-Windows-Sysm
 ```
 
 ## Result and Verdict
-Splunk matched the temporary `Phase9Test` value, its Notepad target path, and
-the PowerShell process that created it — one clean row.
+One clean row: the temporary `Phase9Test` value, its Notepad target path, and
+the PowerShell process that created it.
 
 | Item | Decision |
 |---|---|
@@ -303,8 +307,8 @@ the PowerShell process that created it — one clean row.
 # 7. DET-003 — Scheduled Task Creation via Schtasks
 
 ## Why It Matters
-Scheduled tasks are used legitimately, but attackers can create them for
-persistence or repeated execution.
+Scheduled tasks have plenty of legitimate uses, but attackers create them for
+persistence or repeated execution too.
 
 ## Data Source
 ```text
@@ -334,9 +338,9 @@ index=main host=DESKTOP-BN8O9N sourcetype="XmlWinEventLog:Microsoft-Windows-Sysm
 ```
 
 ## Result and Verdict
-Splunk matched the full command line
+One clean row with the full command line
 (`schtasks.exe /Create /TN Phase9Test /TR notepad.exe /SC ONCE /ST 23:59 /F`)
-under the known lab user — one clean row.
+under the known lab user.
 
 | Item | Decision |
 |---|---|
@@ -351,8 +355,8 @@ under the known lab user — one clean row.
 # 8. DET-004 — New Local Administrator Activity
 
 ## Why It Matters
-Adding an account to the local Administrators group grants privileged access
-directly — higher risk than a generic suspicious technique.
+Adding an account to the local Administrators group hands over privileged
+access directly, which is a bigger risk than a generic suspicious technique.
 
 ## Data Source
 ```text
@@ -371,15 +375,14 @@ Remove-LocalUser -Name $testUser
 ```
 
 ## Ingestion Troubleshooting
-The guide's assumed field names (`SubjectUserName`, `Member_Name`) returned
-blank. Inspecting the raw event showed why: the literal label `Account Name:`
-appears twice in the raw text — once under `Subject:` (the analyst who made
-the change) and once under `Member:` (the account added). Without the
-official Windows Technology Add-on installed, Splunk's generic parser could
-not disambiguate the two occurrences into distinct fields. `Group_Name`
-worked correctly only because "Group Name:" appears exactly once in the
-event. I built targeted `rex` extractions scoped to each labeled section
-instead of relying on ambiguous auto-extraction.
+The field names I expected to use (`SubjectUserName`, `Member_Name`) came back
+blank. The raw event showed why: the literal label `Account Name:` appears
+twice, once under `Subject:` (the analyst who made the change) and once under
+`Member:` (the account added). Without the official Windows Technology Add-on,
+Splunk's generic parser couldn't tell the two apart. `Group_Name` only worked
+because "Group Name:" appears exactly once in the event. The fix was targeted
+`rex` extractions scoped to each labeled section instead of relying on
+ambiguous auto-extraction.
 
 ## Detection SPL
 ```spl
@@ -394,9 +397,9 @@ index=main host=DESKTOP-BN8O9N sourcetype="WinEventLog:Security" EventCode=4732
 ```
 
 ## Result and Verdict
-Splunk matched `SubjectAccountName=Nikola`, `GroupName=Administrators`, and
-the temporary account's Security ID under `Member` — one clean row, tied
-directly to the controlled test sequence.
+One clean row, tied directly to the controlled test sequence:
+`SubjectAccountName=Nikola`, `GroupName=Administrators`, and the temporary
+account's Security ID under `Member`.
 
 | Item | Decision |
 |---|---|
@@ -411,19 +414,19 @@ directly to the controlled test sequence.
 # 9. DET-005 — Unusual Outbound Network Connection (Tuning Exercise)
 
 ## Why It Matters
-Outbound connections can be ordinary or malicious. A broad rule is too noisy
-to be useful without tuning, making this an ideal false-positive reduction
-exercise.
+Outbound connections can be perfectly ordinary or malicious. A broad rule is
+too noisy to be useful without tuning, which made this the right place for a
+false-positive reduction exercise.
 
 ## Initial Controlled Test and Pivot
 ```powershell
 curl.exe -I http://192.168.56.117:8000
 ```
-The connection succeeded (`HTTP/1.1 303 See Other`), but Sysmon Event ID 3
-did not capture it — the same gap encountered when this roadmap was
-originally built, independent of environment. Rather than force a Sysmon
-configuration change, I pivoted to real, already-flowing Event ID 3 traffic
-as the tuning subject.
+The connection worked (`HTTP/1.1 303 See Other`), but Sysmon Event ID 3 never
+captured it. That's the same gap hit when this roadmap was first built, so it
+isn't specific to my environment. Rather than force a Sysmon configuration
+change, I switched to real Event ID 3 traffic that was already flowing and used
+that as the tuning subject.
 
 ## Untuned Baseline SPL
 ```spl
@@ -503,8 +506,9 @@ index=main host=DESKTOP-BN8O9N sourcetype="XmlWinEventLog:Microsoft-Windows-Sysm
 # 10. DET-006 — Command-Line DNS Query Activity
 
 ## Why It Matters
-Command-line DNS activity can be normal or suspicious depending on context —
-this rule is intended for contextual review, not automatic escalation.
+DNS activity from the command line can be normal or suspicious depending on
+context. This rule is meant to prompt a contextual review, not an automatic
+escalation.
 
 ## Data Source
 ```text
@@ -530,11 +534,11 @@ index=main host=DESKTOP-BN8O9N sourcetype="XmlWinEventLog:Microsoft-Windows-Sysm
 ```
 
 ## Validation Result
-Splunk matched 24 historical events tying `curl.exe` to `github.com`,
-`example.com`, and `download.splunk.com`, generated during earlier phases of
-lab work. The validation search was run across all time first to prove the
-data existed, then rescoped to a last-60-minutes lookback before saving the
-alert, so old lab history would not repeatedly generate new alert results.
+The search matched 24 historical events linking `curl.exe` to `github.com`,
+`example.com`, and `download.splunk.com`, all generated during earlier phases.
+It ran across all time first, to prove the data existed, and was then rescoped
+to a last-60-minutes lookback before the alert was saved, so old lab history
+wouldn't keep generating new alert results.
 
 | Item | Decision |
 |---|---|
@@ -560,15 +564,16 @@ Sysmon Event ID 10 — Process Access
 ```
 
 ### Evidence and Decision
-The Sysmon Event ID inventory (Section 2) confirmed Event ID `10` was not
-present in this endpoint's telemetry.
+The Sysmon Event ID inventory (Section 2) had already confirmed Event ID `10`
+wasn't present in this endpoint's telemetry.
 
 ```text
 Status: Deferred — current telemetry cannot validate this detection honestly.
 ```
 
-Rather than altering Sysmon solely for this test, I completed the required
-detection set using the five other supported, validated data sources.
+I decided against changing Sysmon just for this one test, and completed the
+required detection set with the five other supported, validated data sources
+instead.
 
 ---
 
@@ -679,25 +684,27 @@ tags:
 
 # 14. SOC Skills Practiced
 
-- Detection engineering in Splunk; SPL alert creation and scheduled rule
-  configuration
-- Sysmon process-creation, registry, network-connection, and DNS-query
-  detection
-- Windows Security local administrator group monitoring
-- Safe controlled behavior generation and cleanup
-- MITRE ATT&CK mapping
-- Sigma-style portable rule documentation
-- False-positive reduction and allowlist tradeoff analysis (52 → 0)
-- Telemetry validation before building detections
-- Honest deferral of unsupported detection paths
-- Root-cause isolation of a live ingestion-pipeline defect through systematic
-  elimination of eleven competing hypotheses
-- Splunk Universal Forwarder internals: `btool`, checkpoint/bookmark files,
-  `current_only` semantics
-- Windows Event Log internals: circular buffer wraparound, `wevtutil`,
-  Service Control Manager and Application crash event auditing
-- Manual field extraction (`rex`) in the absence of vendor Technology
-  Add-ons, including disambiguating colliding raw-text labels
+The core of this phase was detection engineering in Splunk: writing SPL
+alerts and configuring them as scheduled rules. The detections covered Sysmon
+process creation, registry, network connection, and DNS query events, plus
+Windows Security monitoring of the local administrators group. Each one came
+with safely generated test behavior and cleanup, a MITRE ATT&CK mapping, and,
+for three of them, portable Sigma-style documentation. The tuning work was
+about reducing false positives and weighing the tradeoffs of an allowlist
+(52 → 0).
+
+Discipline mattered as much as the rules: validating telemetry before building
+a detection, and deferring a detection honestly when the data couldn't support
+it.
+
+The ingestion failure added a set of skills I hadn't planned on. Isolating the
+root cause of a live pipeline defect meant systematically eliminating eleven
+competing hypotheses. Along the way I learned Splunk Universal Forwarder
+internals (`btool`, checkpoint/bookmark files, `current_only` semantics),
+Windows Event Log internals (circular-buffer wraparound, `wevtutil`, Service
+Control Manager and Application crash event auditing), and manual field
+extraction with `rex` when no vendor Technology Add-on is installed, including
+untangling raw-text labels that collide.
 
 ---
 
@@ -705,56 +712,55 @@ tags:
 
 ## Portfolio / Resume Summary
 
-Built six enabled Splunk detection alerts using Sysmon and Windows Security
-telemetry, including encoded PowerShell, registry Run-key persistence,
-scheduled-task creation, local administrator membership changes, unusual
-outbound connections, and command-line DNS queries. Generated and cleaned up
-safe controlled test behaviors, documented three Sigma-style rules with MITRE
-ATT&CK mappings, and completed false-positive tuning that reduced validated
-benign OneDrive network matches from 52 to zero. Independently root-caused a
-live Sysmon ingestion failure to a documented, unpatched Splunk Universal
-Forwarder defect — verified against Splunk's own community reports — and
-mitigated it in production rather than working around symptoms.
+> Built six enabled Splunk detection alerts using Sysmon and Windows Security
+> telemetry, including encoded PowerShell, registry Run-key persistence,
+> scheduled-task creation, local administrator membership changes, unusual
+> outbound connections, and command-line DNS queries. Generated and cleaned up
+> safe controlled test behaviors, documented three Sigma-style rules with MITRE
+> ATT&CK mappings, and completed false-positive tuning that reduced validated
+> benign OneDrive network matches from 52 to zero. Independently root-caused a
+> live Sysmon ingestion failure to a documented, unpatched Splunk Universal
+> Forwarder defect, verified against Splunk's own community reports, and
+> mitigated it in production rather than working around symptoms.
 
 ## Strong Interview Talking Points
 
 ### How was Phase 9 different from Phase 8?
-Phase 8 focused on finding and investigating endpoint events with SPL and
-building dashboards. Phase 9 converted those investigation ideas into
-scheduled alert rules, validated them with safe test behavior, and tuned
-known benign noise so the detections became more useful.
+Phase 8 was about finding and investigating endpoint events with SPL and
+building dashboards. Phase 9 turned those investigation ideas into scheduled
+alert rules, validated them with safe test behavior, and tuned out known benign
+noise so the detections were actually useful.
 
 ### Tell me about a time a detection appeared to work but the results didn't add up.
-A single controlled PowerShell test showed up as 17, then 21, then over 100
-duplicate events in Splunk. Rather than assume the detection logic was
-wrong, I verified at the `EventRecordID` level and confirmed it was one real
-event being re-indexed repeatedly — an ingestion problem, not a detection
-problem. I ruled out eight separate hypotheses in sequence — duplicate
-config, antivirus, service crashes, log-size limits — before finding the
-actual trigger in Splunk's error log and confirming, via Splunk's own
-community forums, that it was a known, unpatched defect in the Universal
-Forwarder's Windows Event Log helper process, worsened by an idle gap between
-lab sessions that let the live-tail checkpoint go stale. I mitigated it by
-disabling historical backfill (`current_only=1`) and hardened every
-subsequent detection search with `dedup` so results stayed accurate
-regardless of the residual ingestion behavior.
+One controlled PowerShell test showed up as 17, then 21, then over 100
+duplicate events in Splunk. Instead of assuming the detection logic was wrong,
+I checked at the `EventRecordID` level and confirmed it was one real event
+being re-indexed over and over: an ingestion problem, not a detection problem.
+I ruled out eight separate hypotheses in turn, including duplicate config,
+antivirus, service crashes, and log-size limits, before finding the actual
+trigger in Splunk's error log. Splunk's own community forums confirmed it was a
+known, unpatched defect in the Universal Forwarder's Windows Event Log helper
+process, made worse by an idle gap between lab sessions that let the live-tail
+checkpoint go stale. The mitigation was disabling historical backfill
+(`current_only=1`), and every detection search after that got `dedup` so the
+results stayed accurate no matter what the residual ingestion behavior did.
 
 ### What was the strongest tuning example?
-A broad public outbound-connection search returned 52 connections across four
-distinct OneDrive-family executables. I inventoried and verified each one as
-benign, excluded all four full paths, and reduced known-benign results to
+A broad public outbound-connection search returned 52 connections from four
+different OneDrive-family executables. I inventoried and verified each one as
+benign, excluded all four full paths, and brought known-benign results down to
 zero.
 
 ### Did every originally planned detection work?
-LSASS process access could not be validated because Sysmon Event ID 10 was
-not present in the ingested telemetry. I documented this honestly and
-completed the deliverable using five other supported, validated data
-sources rather than forcing a configuration change.
+No. LSASS process access couldn't be validated, because Sysmon Event ID 10
+wasn't in the ingested telemetry. I documented that honestly and completed the
+deliverable with five other supported, validated data sources instead of
+forcing a configuration change.
 
 ### Why is local administrator membership high severity?
 Adding an account to the Administrators group grants privileged access
-directly. Even though my temporary test account was removed and deleted, the
-equivalent behavior on a production endpoint requires prompt validation.
+directly. My temporary test account was removed and deleted, but the same
+behavior on a production endpoint needs prompt validation.
 
 ---
 
@@ -781,12 +787,11 @@ equivalent behavior on a production endpoint requires prompt validation.
 
 # 17. Final Phase 9 Outcome
 
-Phase 9 transformed the lab from a search-and-dashboard environment into a
-detection-engineering environment. I created six enabled Splunk alerts from
-working endpoint evidence, wrote portable Sigma-style logic, performed safe
-test activity with cleanup, root-caused and fixed a genuine live ingestion
-defect rather than working around it, and tuned a noisy network rule based on
-verified benign behavior.
+The lab went from a search-and-dashboard environment to a detection-engineering
+environment. It now has six enabled Splunk alerts built from working endpoint
+evidence, portable Sigma-style logic, safe test activity with cleanup, and a
+noisy network rule tuned on verified benign behavior. It also has a genuine
+live ingestion defect that got root-caused and fixed instead of worked around.
 
 The most important professional takeaway:
 
@@ -795,6 +800,5 @@ Validate the data source → Generate controlled behavior → Detect evidence
 → Save repeatable alert → Identify noise → Tune responsibly → Document honestly
 ```
 
-Phase 9 is complete. The next roadmap milestone is Phase 10: building an
-Active Directory environment for identity-focused monitoring and
-investigation.
+Phase 9 is complete. Next on the roadmap is Phase 10: building an Active
+Directory environment for identity-focused monitoring and investigation.
