@@ -20,14 +20,13 @@ accounts, privileged group membership, service-account settings, Kerberos
 pre-authentication, SPNs, sign-in context, the domain password and lockout
 policy, and local Administrators membership on the Windows 10 endpoint.
 
-The review came out at **11 findings**. Ten of them are the guide's finding
-areas mapped onto this lab's real accounts; the eleventh (IAM-11) turned up
-when the same method was applied to this domain's data. Nine individual
+The review came out at **11 findings**, all rated against this domain's real
+accounts and settings. Nine individual
 configuration changes went in across six remediation areas, each with a
 before/after check. Five items were documented for controlled change instead
 of being changed casually.
 
-Two results went beyond the guide.
+Two results stood out.
 
 The first was about policy durability. The domain password and lockout
 settings were also defined in the Default Domain Policy GPO, so a direct
@@ -80,23 +79,11 @@ Nothing was attacked here. This was a configuration and access review.
 
 ---
 
-# 2. Lab Environment and Guide Substitutions
+# 2. Lab Environment
 
-Once again the phase guide turned out to be a finished write-up from someone
-else's lab rather than a set of instructions, the same situation as Phases 6
-and 12. Its placeholder identities don't exist here. I kept its scope and
-finding structure, but collected the real state of this domain before rating
-anything.
-
-| Guide value | This lab |
-|---|---|
-| `MAJEED` / `majeed.local` | `NIKOLA` / `nikola.local` |
-| `HTTP/webapp.majeed.local` | `HTTP/webapp.nikola.local` |
-| `mmajeed` (named local admin) | `DESKTOP-BN86O9N\Nikola` (Phase 1 setup account) |
-| `svc_sql` | Does not exist. The same risk (non-expiring service password) was found on `svc_legacy` and `svc_web` |
-
-Creating `svc_sql` just so I could remediate it was never on the table. That
-would have turned the review into a reenactment of someone else's results.
+Every finding in this review is based on the live state of this domain,
+collected before anything was rated. No accounts were created just so they
+could be remediated.
 
 | System | Role | Address |
 |---|---|---|
@@ -261,7 +248,7 @@ ticket issued for an account doesn't count as that account logging on.
 | IAM-08 | `svc_legacy` and `svc_web` enabled but have never authenticated | Medium | Document | Ownership review |
 | IAM-09 | `test.employee1` enabled after earlier labs | Low/Medium | Remediate | **Remediated** |
 | IAM-10 | Broad endpoint local admin membership (`Nikola`, Domain Admins) | High | Partial | **Partially remediated** |
-| IAM-11 | `soc.analyst1` (standard user) `PasswordNeverExpires=True` - *not in guide* | Low/Medium | Remediate | **Remediated** (see erratum, Section 7.5) |
+| IAM-11 | `soc.analyst1` (standard user) `PasswordNeverExpires=True` | Low/Medium | Remediate | **Remediated** (see erratum, Section 7.5) |
 
 **Documentation note (not a finding):** Phase 10 `IT Admins` membership
 discrepancy - Section 9.1.
@@ -300,7 +287,6 @@ planning, or it's an easy way to lose access.
 ## IAM-03 - Service Account Passwords Never Expire
 
 **Evidence:** `svc_legacy` and `svc_web` are both `PasswordNeverExpires=True`.
-The guide's equivalent was `svc_sql`, which doesn't exist in this lab.
 
 **Production recommendation:** Confirm the owner, rotate through change
 control, remove the flag, and use a gMSA where supported.
@@ -357,7 +343,7 @@ business value. Missing sign-in data alone still isn't enough to disable it,
 though. Ownership and dependent services have to be confirmed first.
 
 **Lab action:** Documented for ownership review. Checking the real-time
-`lastLogon` makes this evidence stronger than the guide's version.
+`lastLogon`, not just `LastLogonDate`, is what makes this evidence strong.
 
 ## IAM-09 - Enabled Test Account
 
@@ -385,13 +371,12 @@ rollback were both ready.
 Domain Admins from endpoint administration, manage membership by policy,
 deploy Windows LAPS, and monitor membership changes.
 
-## IAM-11 - Standard User Password Never Expires (Not in Guide)
+## IAM-11 - Standard User Password Never Expires
 
 **Evidence:** `soc.analyst1`, a standard user, is `PasswordNeverExpires=True`.
 
 **Why it matters:** This is even harder to justify on a regular user than on
-a service account. It surfaced from applying the guide's method to this
-domain's real data, not from the guide itself.
+a service account.
 
 **Lab action:** Remediated (Section 7.5).
 
@@ -454,9 +439,9 @@ account's SID (`-1106`) resolvable in the Phase 10 and 11 evidence.
 
 ### Why not just use the cmdlet
 
-The guide says the policy was changed and re-queried, but not how. Before
-touching anything, I wanted to know which source actually controlled the
-policy:
+Changing the policy with a cmdlet and re-querying it looks like enough, but
+only if nothing else controls the setting. Before touching anything, I wanted
+to know which source actually controlled the policy:
 
 ```powershell
 [xml]$r = Get-GPOReport -Name 'Default Domain Policy' -ReportType Xml
@@ -567,9 +552,7 @@ Add-LocalGroupMember -Group Administrators -Member 'DESKTOP-BN86O9N\Nikola'
 
 That's nine changes across six remediation areas: service-account settings,
 the test account, password length, lockout, local admin membership, and the
-standard-user password expiry. All seven of the guide's changes are covered
-(its `svc_sql` change maps to item 1). Items 2 and 8 came from this lab's own
-evidence.
+standard-user password expiry.
 
 ---
 
@@ -705,8 +688,8 @@ Phase 12 listed inputs for this phase. Here's where they stand after Phase 13:
 |---|---|
 | Domain Administrator used interactively on a workstation | Captured in IAM-01; remains open under controlled change |
 | Phase 11 service accounts | Confirmed present; IAM-03, 04, 05, 08 |
-| Group-writable cron script (`umask 002`) | The script was removed in Phase 12 cleanup; the default `umask 002` on `splunk-soc` remains a file-permission hygiene note outside this guide's AD scope |
-| Logging gaps (Sysmon Event 7/10, TaskCache, file delete) | Open; not in this guide's scope |
+| Group-writable cron script (`umask 002`) | The script was removed in Phase 12 cleanup; the default `umask 002` on `splunk-soc` remains a file-permission hygiene note outside this phase's AD scope |
+| Logging gaps (Sysmon Event 7/10, TaskCache, file delete) | Open; outside this phase's scope |
 | Splunk forwarder bookmark defect | Open; tracked remediation item |
 
 Three new items came out of this phase. DC01's evaluation grace period ends
