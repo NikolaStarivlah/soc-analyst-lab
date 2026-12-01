@@ -7,9 +7,20 @@
 
 ## Overview
 
-Phases 1–6 built the lab's telemetry foundation and SOC documentation habits — Elastic, Wazuh, log fundamentals, high-volume triage, and formal ticket/escalation writing. Phase 7 shifted into a different lane: instead of live telemetry, it worked through five simulated phishing reports the way they'd actually arrive in a SOC mailbox — a subject line, a sender, a body, and sometimes a link or attachment.
+Phases 1–6 built the lab's telemetry foundation and my SOC documentation
+habits: Elastic, Wazuh, log fundamentals, high-volume triage, and formal ticket
+and escalation writing. This phase changed lanes. Instead of live telemetry, it
+was five simulated phishing reports, arriving the way they would in a real SOC
+mailbox: a subject line, a sender, a body, and sometimes a link or an
+attachment.
 
-For each case, the goal was the same: figure out who the email is really from (not who it claims to be), whether any links or attachments are safe to trust, what social engineering technique is being used, what the attacker is actually after, and what a SOC analyst would do about it — then write that up as a formal ticket. The phase closed with a single incident report tying all five cases together and a set of lessons meant to carry forward into later phases (detection engineering, threat intel).
+Every case asked the same questions. Who is this email really from, as opposed
+to who it claims to be? Can any of its links or attachments be trusted? What
+social engineering technique is it using, what is the attacker actually after,
+and what would a SOC analyst do about it? Each answer became a formal ticket.
+The phase ended with one incident report tying all five cases together, plus
+lessons meant to carry into later phases like detection engineering and threat
+intel.
 
 ---
 
@@ -17,7 +28,12 @@ For each case, the goal was the same: figure out who the email is really from (n
 
 ### Executive Summary
 
-Five simulated phishing scenarios were investigated using SOC analyst methodology: Microsoft 365 credential phishing, invoice attachment phishing, executive impersonation/BEC, a fake Okta security alert, and a fake DocuSign document review request. Each case was worked through sender/URL/attachment analysis, IOC extraction, social engineering identification, verdict assignment, and SOC response planning.
+Five simulated phishing scenarios were investigated with SOC analyst
+methodology: Microsoft 365 credential phishing, invoice attachment phishing,
+executive impersonation/BEC, a fake Okta security alert, and a fake DocuSign
+document review request. Each one went through sender/URL/attachment analysis,
+IOC extraction, social engineering identification, a verdict, and SOC response
+planning.
 
 ### Scope
 
@@ -25,23 +41,35 @@ Five simulated phishing reports submitted to a SOC mailbox.
 
 ### Cases Reviewed
 
-1. Microsoft 365 password expiration phishing
-2. Suspicious invoice ZIP attachment
-3. CEO / executive impersonation BEC attempt
-4. Fake Okta unusual sign-in alert
-5. Fake DocuSign document review link
+| # | Case |
+|---|---|
+| 1 | Microsoft 365 password expiration phishing |
+| 2 | Suspicious invoice ZIP attachment |
+| 3 | CEO / executive impersonation BEC attempt |
+| 4 | Fake Okta unusual sign-in alert |
+| 5 | Fake DocuSign document review link |
 
 ### Key Findings
 
-- Multiple emails relied on brand impersonation — Microsoft, Okta, DocuSign, and internal executive leadership.
-- Several used urgency or fear to pressure quick action: account suspension, lockout, late fees, document expiration.
-- Lookalike domains were the strongest technical indicator across the credential-phishing cases — none of the "branded" senders actually used the real brand's domain.
-- Several emails had no attachment at all and were still malicious — an empty attachment field doesn't mean a clean email.
-- One case (the CEO/BEC email) had no link or attachment whatsoever and was still a genuine risk, since the attack was the conversation itself rather than a payload.
-- The one case with an attachment used a ZIP file — a common way to wrap executables, scripts, or macro-enabled documents.
-- Credential harvesting was the most common suspected goal.
-- HTTPS didn't indicate safety in any case — a valid certificate says nothing about who actually controls a domain.
-- Display names were consistently spoofed to look trustworthy ("IT Support," "Security Alert," "CEO," "DocuSign Notification"); the real sender address and domain were what actually decided each verdict.
+Brand impersonation showed up again and again: Microsoft, Okta, DocuSign, and
+internal executive leadership. Several emails used urgency or fear to push
+quick action, threatening account suspension, lockout, late fees, or a document
+expiring. Across the credential-phishing cases, lookalike domains were the
+strongest technical indicator. None of the "branded" senders actually used the
+real brand's domain.
+
+The delivery methods were just as telling. Several emails had no attachment at
+all and were still malicious, so an empty attachment field doesn't mean a clean
+email. The CEO/BEC email had no link or attachment whatsoever and was still a
+genuine risk, because the attack was the conversation itself, not a payload.
+The one case with an attachment used a ZIP file, a common wrapper for
+executables, scripts, or macro-enabled documents.
+
+Credential harvesting was the most common suspected goal. HTTPS didn't
+indicate safety in any case, because a valid certificate says nothing about who
+actually controls a domain. And display names were spoofed to look trustworthy
+every time ("IT Support," "Security Alert," "CEO," "DocuSign Notification"); the
+real sender address and domain were what decided each verdict.
 
 ### IOCs Identified
 
@@ -70,50 +98,85 @@ hxxps://docusign-secure[.]net/document/review?id=88421
 
 ### Analysis
 
-The five cases covered typosquatting, brand impersonation, urgency/fear-based pressure, attachment-based delivery, fake security alerts, document-signing impersonation, and business email compromise.
+Between them, the five cases covered typosquatting, brand impersonation,
+urgency- and fear-based pressure, attachment-based delivery, fake security
+alerts, document-signing impersonation, and business email compromise.
 
-The Microsoft and Okta-themed emails were assessed as likely credential harvesting attempts, each pairing a lookalike domain with an urgent account-security narrative. The invoice ZIP attachment was assessed as possible malware delivery, since the risk sat in an unverified file rather than a link. The CEO email was assessed as a BEC attempt — executive impersonation and urgency used to open a conversation with no payload at all, with a financial ask expected to follow a reply rather than arrive up front. The DocuSign-themed email was assessed as credential phishing through document-signing impersonation, and reinforced that a valid HTTPS certificate on the linked domain doesn't make the site trustworthy.
+The Microsoft- and Okta-themed emails were assessed as likely credential
+harvesting, each pairing a lookalike domain with an urgent account-security
+story. The invoice ZIP was assessed as possible malware delivery, since the
+risk sat in an unverified file rather than a link. The CEO email was assessed
+as a BEC attempt: executive impersonation and urgency used to open a
+conversation with no payload at all, with the financial ask expected to come
+after a reply instead of up front. The DocuSign-themed email was assessed as
+credential phishing through document-signing impersonation, and it reinforced
+that a valid HTTPS certificate on the linked domain doesn't make the site
+trustworthy.
 
-Across all five cases, the display name was never a reliable signal — the sender's actual domain, and where present the URL's actual domain, were what determined the verdict every time.
+The display name was never a reliable signal in any of the five. The sender's
+actual domain, and the URL's actual domain where there was one, decided the
+verdict every time.
 
 ### Impact Assessment
 
-No real users or production systems were affected — these were simulated lab scenarios. In a live environment, unaddressed versions of these same five cases could realistically lead to credential theft, MFA/session token theft, malware execution, initial access, account takeover, financial or vendor fraud, and sensitive data disclosure.
+No real users or production systems were affected; these were simulated lab
+scenarios. In a live environment, the same five cases left unaddressed could
+realistically lead to credential theft, MFA/session token theft, malware
+execution, initial access, account takeover, financial or vendor fraud, and
+sensitive data disclosure.
 
 ### Recommended SOC Actions
 
-- Block confirmed malicious sender domains and URLs
-- Search for other recipients across the mail environment (sender, subject, URL, domain)
-- Quarantine or remove matching emails
-- Ask reporting users whether they clicked, replied, opened attachments, or entered credentials
-- Reset passwords and revoke active sessions if credentials were entered
-- Review identity provider sign-in logs for suspicious authentication activity
-- Submit attachments or URLs to sandbox/reputation tools when safe to do so
-- Escalate to incident response if malware execution, account compromise, or financial fraud is suspected
+1. Block confirmed malicious sender domains and URLs.
+2. Search for other recipients across the mail environment (sender, subject,
+   URL, domain).
+3. Quarantine or remove matching emails.
+4. Ask reporting users whether they clicked, replied, opened attachments, or
+   entered credentials.
+5. Reset passwords and revoke active sessions if credentials were entered.
+6. Review identity provider sign-in logs for suspicious authentication
+   activity.
+7. Submit attachments or URLs to sandbox/reputation tools when safe to do so.
+8. Escalate to incident response if malware execution, account compromise, or
+   financial fraud is suspected.
 
 ### Final Verdict
 
-The five cases spanned credential harvesting, possible malware delivery, business email compromise, and brand impersonation. Phase 7 exercised the full phishing triage loop — IOC extraction, sender/URL/attachment analysis, social-engineering identification, verdict writing, and SOC response planning — across delivery methods that varied from link-based to attachment-based to conversation-only.
+The five cases spanned credential harvesting, possible malware delivery,
+business email compromise, and brand impersonation. Together they exercised
+the full phishing triage loop (IOC extraction, sender/URL/attachment analysis,
+social engineering identification, verdict writing, and SOC response planning)
+across delivery methods ranging from link-based to attachment-based to
+conversation-only.
 
 ---
 
 ## Lessons Learned
 
-1. **Phishing doesn't require a link.** The CEO/BEC case had no URL and no attachment, but was still malicious — it tried to open a conversation as a setup for a later ask.
+Phishing doesn't need a link, and it doesn't need an attachment either. The
+CEO/BEC case had neither and was still malicious; it was trying to open a
+conversation as setup for a later ask. The Microsoft, Okta, and DocuSign cases
+had no attachments and were still phishing, through a fake login, security, or
+document link. BEC in particular often starts small. The opening message might
+be nothing more than "Are you available?", and the real malicious ask usually
+only arrives after the target replies.
 
-2. **Phishing doesn't require an attachment.** The Microsoft, Okta, and DocuSign cases all had no attachment, but were still phishing via a fake login/security/document link.
+Surface signals lie. HTTPS doesn't mean safe, because a malicious site can hold
+a perfectly valid certificate; the domain, sender, URL path, and context are
+what matter. Display names lie too. "IT Support," "Security Alert," "CEO," and
+"DocuSign Notification" all looked legitimate, and the real sender address and
+domain told the actual story every time. The strongest single indicator was the
+lookalike domain: the same pattern repeated across three separate cases, a
+domain built to *resemble* a trusted brand rather than belong to it.
 
-3. **HTTPS does not mean safe.** A malicious site can hold a valid certificate. The domain, sender, URL path, and context are what actually matter.
+Attachments get caution by default. A ZIP file is a common way to hide payloads,
+scripts, or malicious documents, and it isn't something an analyst can clear by
+reading the email around it.
 
-4. **Display names can lie.** "IT Support," "Security Alert," "CEO," and "DocuSign Notification" all looked legitimate on the surface — the real sender address and domain told the actual story every time.
-
-5. **Lookalike domains are a major indicator.** The same pattern repeated across three separate cases: a domain built to *resemble* a trusted brand rather than actually belong to it.
-
-6. **Attachments require caution by default.** A ZIP file is a common way to hide payloads, scripts, or malicious documents — it isn't something a SOC analyst clears by reading the email around it.
-
-7. **BEC attacks often start simple.** The opening message may be nothing more than "Are you available?" — the actual malicious ask typically arrives only after the target replies.
-
-8. **Document evidence, not assumptions.** Phrasing matters: "the email appears suspicious because…", "the likely goal is…", "if credentials were entered…" — a ticket should reflect what's actually confirmed, not what hasn't been proven yet.
+And the write-up has to match the evidence. Phrasing like "the email appears
+suspicious because…", "the likely goal is…", and "if credentials were
+entered…" keeps a ticket to what's actually confirmed, instead of what hasn't
+been proven yet.
 
 ---
 
