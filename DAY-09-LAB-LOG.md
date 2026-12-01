@@ -1,7 +1,5 @@
 # Phase 9 Detailed Lab Log — Detection Engineering and Rule Tuning
 
-**Author:** Nikola Starivlah
-
 ## Status
 **Completed — September 16, 2026**
 
