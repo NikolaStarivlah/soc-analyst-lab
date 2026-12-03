@@ -1,7 +1,9 @@
 # Phase 15 Lab Log - Threat Intelligence and IOC Enrichment
 
 **Completed December 2, 2026** (sessions Dec 1, 2)
+
 **Track 4 - Cybersecurity Analyst Operations**
+
 **Supporting data:** [`PHASE-15-IOC-LIST.csv`](./PHASE-15-IOC-LIST.csv) (23 indicators), [`PHASE-15-ATTACK-COMPARISON.csv`](./PHASE-15-ATTACK-COMPARISON.csv) (19 techniques)
 
 ## The Short Version
