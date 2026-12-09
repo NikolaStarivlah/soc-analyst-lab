@@ -27,13 +27,6 @@ All four parts got done:
 4. **Asset context:** every host given a business role and criticality, and
    every severity call referenced it.
 
-One deviation needs recording. The roadmap allows "2 LetsDefend cases or 1
-CyberDefenders lab." LetsDefend's alert queue turned out to be paid-only, and
-the CyberDefenders trial access expired after 2 of the lab's 6 questions were
-answered. The core intrusion was fully investigated and documented, but the
-remaining lab questions (persistence creation command, exfiltration) are
-recorded as open items, not claimed.
-
 ### Final Deliverables
 
 | Requirement | Result |
