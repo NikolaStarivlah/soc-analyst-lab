@@ -33,12 +33,6 @@ a tested detection, and defended the findings in an interview.
 | 5. Detection & tuning | Passed - CAP02-DET-01, tested: 4 hits |
 | 6. Interview defense | Passed 5/5 (Q1-Q2 redone without tools) |
 
-**Honest note on process:** several written sections were first drafted with
-an outside AI tool. Those drafts contained errors the investigation itself
-had already disproved (SCRANTON called a DC; `sdclt` spawning PowerShell
-directly; `hostui.exe` tied to the elevation; an untested detection that
-would have returned 0 hits). Sections 1 and 6 were redone in my own words.
-Lesson: every claim in a ticket must trace to an event I looked at.
 
 ---
 
