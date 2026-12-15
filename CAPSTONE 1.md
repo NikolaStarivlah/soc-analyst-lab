@@ -401,8 +401,6 @@ remains open.
 | Kibana range stuck "to now" | Whole range typed into the Start box; End left on Now | Start and End as separate Absolute values |
 | Lens config lost | F5 reload (my bad advice) | Rebuilt the table |
 | Day 9 SPL host value | Log contains `DESKTOP-BN8O9N` (missing 6) | Use `DESKTOP-BN86O9N` |
-| Two commands pasted on one SSH line | Paste joined lines | Run commands one at a time |
-| Malwarebytes "suspicious text copied" | Copying payload text containing shell commands | Expected - evidence copied as text, never into a terminal |
 | ServiceNow instance missing | Reclaimed while idle | New instance; log in within a day and regularly |
 
 ---
