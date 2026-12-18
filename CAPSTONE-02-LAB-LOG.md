@@ -399,7 +399,7 @@ index=capstone02 EventID IN (12,13) TargetObject="*\\Folder\\shell\\open\\comman
 - Day 2 dataset (same saved source type) for further practice.
 - Follow `rundll32.exe` (PID 0xe00) launched by `javamtsup.exe` at 03:19:35: network connections, child processes, and whether it was injected into.
 - Use pbeesly's Logon ID 0x372E81 (from the 4697) to tie the service install to a specific logon session.
-- Carried from Checkpoint 01 and Phase 13 (see context file).
+
 
 ---
 
