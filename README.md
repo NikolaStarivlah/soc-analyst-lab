@@ -35,7 +35,7 @@ The roadmap builds toward a production-style SOC practice layer:
 - Capstone 02: cold investigation of the public APT29 emulation dataset in Splunk — multi-host timeline, containment, identity hardening report, tested detection
 - Vulnerability management with Nessus: uncredentialed vs credentialed Windows scanning, least-privilege scan account and scanner-scoped firewall access, CVSS/VPR/EPSS/CISA KEV prioritization, remediation by registry/GPO/vendor upgrade, risk exception for an end-of-support OS, and validation rescans
 - Threat intelligence and IOC enrichment: 23 indicators from three earlier investigations enriched through VirusTotal and AbuseIPDB, file hashes pulled straight from Sysmon in Splunk, techniques compared against MITRE ATT&CK's APT29 profile, and a threat brief with confidence-rated judgments
-- Hack The Box Sherlocks as independent external practice, with predictions written before opening the evidence and compared against the results afterwards
+- Hack The Box Sherlocks as independent external practice, with predictions written before opening the evidence and compared against the results afterwards — SSH brute force on Linux (Brutus) and AS-REP roasting on a domain controller (Campfire-2), the attacker's side of the roastable account I built on Day 11
 
 **Up next:** Phase 16 — incident response playbooks, framed around Microsoft's published Midnight Blizzard (APT29) password-spray intrusion and Microsoft's own password-spray runbook, executed against the `nikola.local` lab.
 
@@ -49,7 +49,7 @@ This is designed to practice the real SOC motion: sort signal from noise, decide
 | 2 — SOC L1 Core Workflow | Log fundamentals → attack loop/triage → ticketing → phishing → Splunk → detection tuning | Complete (Phases 4–9 of 6) |
 | 3 — Endpoint & Identity Investigation | Active Directory build → AD attack sim → EDR investigation → IAM hardening | Complete (Phases 10–13, Practice Checkpoint 01, Capstone 02 passed) |
 | 4 — Cybersecurity Analyst Operations | Vulnerability management → threat intel → IR playbooks → GRC/audit | In progress (Phases 14–15 complete, Phase 16 next) |
-| 5 — Deep Investigation & External Practice | Network traffic analysis → malware triage → DFIR → threat hunting → external SOC platforms | Not started (external practice begun early: Sherlock 01) |
+| 5 — Deep Investigation & External Practice | Network traffic analysis → malware triage → DFIR → threat hunting → external SOC platforms | Not started (external practice begun early: Sherlocks 01–02) |
 | 6 — Cloud SOC & Microsoft Stack | AWS CloudTrail/GuardDuty → Sentinel/Defender/Entra ID | Not started |
 | 7 — L2 SOC Automation | Python + SOAR case automation | Not started |
 | 8 — Land the Job | Portfolio, resume, LinkedIn, interview prep | Not started |
@@ -64,7 +64,7 @@ Capstones: 01 (after Phase 9) · 02 (after Phase 13) · 03 (after Phase 17) · 0
 
 **Threat Intelligence** — IOC lists with defanging and case provenance, VirusTotal file/IP/domain/URL analysis (detections, signatures, imphash cross-checks, sandbox contacted IPs, execution parents, passive DNS), AbuseIPDB report history vs confidence score, CrowdSec context, MITRE ATT&CK group comparison (G0016), confidence-rated key judgments, separating technique overlap from attribution, lookup opsec (hash vs URL submission)
 
-**Endpoint & Identity** — Windows Event Logs, Sysmon, Active Directory Domain Services, DNS, OUs/users/groups, domain join, Kerberos authentication, Linux endpoint investigation (auth, cron, process, file-timestamp evidence, `auth.log` vs `wtmp` with `last`/`utmpdump`), IAM/AD hardening review (privileged access, service accounts, Kerberos pre-auth/SPN exposure, Default Domain Policy GPO password/lockout policy, local admin least privilege, AD replication metadata)
+**Endpoint & Identity** — Windows Event Logs, Sysmon, Active Directory Domain Services, DNS, OUs/users/groups, domain join, Kerberos authentication, AS-REP roasting detection from 4768 (`PreAuthType 0`, RC4 `0x17`, non-DC source), offline `.evtx` analysis in Event Viewer with XPath filters and UTC `SystemTime`, Linux endpoint investigation (auth, cron, process, file-timestamp evidence, `auth.log` vs `wtmp` with `last`/`utmpdump`), IAM/AD hardening review (privileged access, service accounts, Kerberos pre-auth/SPN exposure, Default Domain Policy GPO password/lockout policy, local admin least privilege, AD replication metadata)
 
 **Vulnerability Management** — Nessus Essentials (uncredentialed and credentialed Windows scans, credential-status troubleshooting), CVSS v3 / VPR / EPSS / CISA KEV prioritization with asset criticality, patch-level verification (OS build/UBR, Windows Update Agent API), remediation via registry, Group Policy, and vendor upgrades with SHA-512 verification, risk exceptions with compensating controls, validation rescans, change control with rollback
 
@@ -99,5 +99,6 @@ Capstones: 01 (after Phase 9) · 02 (after Phase 13) · 03 (after Phase 17) · 0
 | # | Log | Summary |
 |---|---|---|
 | S01 | [SHERLOCK-01-BRUTUS.md](./SHERLOCK-01-BRUTUS.md) | Hack The Box Sherlock: Brutus. Investigated an SSH brute force from `auth.log` and `wtmp`, writing my predictions before opening the evidence. Traced 48 failures, a `cyberjunkie` backdoor with sudo, and a persistence toolkit, and recorded the predictions and answers I got wrong. |
+| S02 | [SHERLOCK-02-CAMPFIRE-2.md](./SHERLOCK-02-CAMPFIRE-2.md) | Hack The Box Sherlock: Campfire-2. Found an AS-REP roast in a single DC Security log: 1 of 11 TGT requests came from a workstation with no pre-auth and RC4. Pivoted on the source IP to tie `happy.grunwald` to the attacking machine without overclaiming who ran it, ruled out group changes, and recorded a 4771 prediction I had to correct to 4768. |
 
 More logs are added after each lab session.
