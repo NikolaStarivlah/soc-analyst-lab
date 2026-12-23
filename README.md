@@ -96,7 +96,7 @@ Capstones: 01 (after Phase 9) · 02 (after Phase 13) · 03 (after Phase 17) · 0
 | CAP02 | [CAPSTONE-02-LAB-LOG.md](./CAPSTONE-02-LAB-LOG.md) | Capstone 02 (passed): cold investigation of the public APT29 Day 1 dataset (196K events, 4 hosts) in Splunk, from RTLO initial access through UAC bypass, lsass dumps, lateral movement, and persistence. Delivered a Critical ticket, containment plan, identity hardening report, and a tested detection. |
 | 14 | [DAY-14-LAB-LOG.md](./DAY-14-LAB-LOG.md) | Nessus scan → triage → fix → rescan on a domain workstation, using a least-privilege scan account. Prioritized 22 findings by KEV/EPSS/VPR over CVSS, fixed four (22 → 18), logged an end-of-support risk exception, and found a Phase 13 fix that was never applied. |
 | 15 | [DAY-15-LAB-LOG.md](./DAY-15-LAB-LOG.md) | 23-indicator IOC list enriched in VirusTotal and AbuseIPDB, with hashes pulled from Sysmon. Overturned a Capstone 02 finding (`accesschk.exe` was consistent with credential theft, not recon) and compared 19 techniques with ATT&CK's APT29 profile without claiming attribution. Data: [IOC list](./PHASE-15-IOC-LIST.csv), [ATT&CK comparison](./PHASE-15-ATTACK-COMPARISON.csv) |
-| 16 | [DAY-16-LAB-LOG.md](./DAY-16-LAB-LOG.md) | Executed Microsoft's published password-spray IR playbook (Midnight Blizzard / APT29) against on-prem AD, mapping each cloud step as-written, on-prem-equivalent, or not-applicable. Sprayed with `kerbrute`, built the detection as a validated Sigma rule converted to SPL with pySigma, found a disabled account silently dropped from the 4771s (which reset the threshold), contained the source with a host-scoped firewall block and negative test, and tagged the attacker IP. |
+
 
 ## External Practice
 
